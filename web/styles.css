@@ -1,0 +1,144 @@
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --paper: #fcfcfd;
+  --sidebar: #f7f8fa;
+  --surface: #ffffff;
+  --sub: #f4f6f9;
+  --deep: #eceff4;
+  --ink: #0f1319;
+  --ink-soft: #57606c;
+  --ink-faint: #949ba6;
+  --line: #dde1e8;
+  --line-soft: #e9ecf1;
+  --code: #131722;
+  --code-ink: #e9e9ee;
+  --accent: #2f5fd8;
+  --danger: #b42318;
+  --danger-wash: rgba(180, 35, 24, 0.08);
+  --success: #0f7a45;
+  --success-wash: rgba(15, 122, 69, 0.08);
+  --copy-fill: rgba(255, 255, 255, 0.08);
+  --accent-tint: #eef3ff;
+  --prompt: #7d9cf7;
+  --ring: rgba(0, 0, 0, 0.06);
+  --ring-hover: rgba(0, 0, 0, 0.08);
+  --drop: rgba(0, 0, 0, 0.04);
+  --pop: rgba(0, 0, 0, 0.08);
+  --modal: rgba(0, 0, 0, 0.1);
+  --backdrop: rgba(0, 0, 0, 0.15);
+  --code-ring: transparent;
+  --accent-ring: rgba(47, 95, 216, 0.15);
+}
+
+.dark {
+  color-scheme: dark;
+  --paper: #181b21;
+  --sidebar: #1b1e25;
+  --surface: #20242c;
+  --sub: #272b34;
+  --deep: #2e333d;
+  --ink: #eef0f4;
+  --ink-soft: #aab0bb;
+  --ink-faint: #7d8490;
+  --line: rgba(255, 255, 255, 0.12);
+  --line-soft: rgba(255, 255, 255, 0.08);
+  --code: #262b35;
+  --code-ink: #e9e9ee;
+  --accent: #7d9cf7;
+  --danger: #f97066;
+  --danger-wash: rgba(249, 112, 102, 0.1);
+  --success: #6fd8a0;
+  --success-wash: rgba(111, 216, 160, 0.1);
+  --copy-fill: rgba(255, 255, 255, 0.1);
+  --accent-tint: #222c45;
+  --prompt: #7d9cf7;
+  --ring: rgba(255, 255, 255, 0.09);
+  --ring-hover: rgba(255, 255, 255, 0.12);
+  --drop: rgba(0, 0, 0, 0.25);
+  --pop: rgba(0, 0, 0, 0.5);
+  --modal: rgba(0, 0, 0, 0.5);
+  --backdrop: rgba(0, 0, 0, 0.5);
+  --code-ring: rgba(255, 255, 255, 0.09);
+  --accent-ring: rgba(125, 156, 247, 0.15);
+}
+
+@theme inline {
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --font-weight-*: initial;
+  --color-paper: var(--paper);
+  --color-sidebar: var(--sidebar);
+  --color-surface: var(--surface);
+  --color-sub: var(--sub);
+  --color-deep: var(--deep);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-code: var(--code);
+  --color-code-ink: var(--code-ink);
+  --color-accent: var(--accent);
+  --color-danger: var(--danger);
+  --color-danger-wash: var(--danger-wash);
+  --color-success: var(--success);
+  --color-success-wash: var(--success-wash);
+  --color-copy-fill: var(--copy-fill);
+  --color-accent-tint: var(--accent-tint);
+  --color-prompt: var(--prompt);
+  --color-ring: var(--ring);
+  --color-ring-hover: var(--ring-hover);
+  --color-drop: var(--drop);
+  --color-pop: var(--pop);
+  --color-modal: var(--modal);
+  --color-backdrop: var(--backdrop);
+  --color-code-ring: var(--code-ring);
+  --color-accent-ring: var(--accent-ring);
+  --text-caption: 11px;
+  --text-label: 12px;
+  --text-body: 13px;
+  --text-lead: 15px;
+  --text-title: 18px;
+  --radius-tag: 4px;
+  --radius-row: 7px;
+  --radius-control: 8px;
+  --radius-track: 10px;
+  --radius-card: 12px;
+  --radius-dialog: 22px;
+  --font-sans: "Inter Variable", sans-serif;
+  --font-mono: "Geist Mono Variable", monospace;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --shadow-ring:
+    0 0 0 1px var(--ring), 0 1px 2px -1px var(--ring), 0 2px 4px var(--drop);
+  --shadow-ring-hover:
+    0 0 0 1px var(--ring-hover), 0 1px 2px -1px var(--ring-hover),
+    0 2px 4px var(--ring);
+  --shadow-pop: 0 25px 80px -12px var(--pop), 0 0 0 1px var(--ring);
+  --shadow-modal:
+    0 0 0 0.5px var(--ring-hover), 0 2px 3px -2px var(--modal),
+    0 3px 12px -4px var(--modal), 0 4px 16px -8px var(--modal);
+  --shadow-focus: 0 0 0 3px var(--accent-ring);
+  --shadow-code: 0 0 0 1px var(--code-ring);
+  --spacing-sidebar: 232px;
+  --spacing-dialog-wide: 680px;
+  --spacing-dialog: 480px;
+  --spacing-menu: 168px;
+}
+@layer base {
+  body {
+    @apply bg-paper text-body text-ink font-sans;
+    line-height: 1.45;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}

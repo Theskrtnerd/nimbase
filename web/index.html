@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script>
+      const preference = matchMedia("(prefers-color-scheme: dark)");
+      const syncTheme = () =>
+        document.documentElement.classList.toggle("dark", preference.matches);
+      syncTheme();
+      preference.addEventListener("change", syncTheme);
+    </script>
+    <title>Nimbase</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/main.tsx"></script>
+  </body>
+</html>

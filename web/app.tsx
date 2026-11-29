@@ -1,0 +1,63 @@
+import { lazy, Suspense } from "react";
+import { Routes, Route } from "react-router";
+import { AllSkills } from "./pages/all-skills";
+import { AppShell } from "./components/app-shell";
+import { Created } from "./pages/created";
+import { Shared } from "./pages/shared";
+import { People } from "./pages/people";
+import { Settings } from "./pages/settings";
+const Components = import.meta.env.DEV
+  ? lazy(() => import("./dev/components"))
+  : null;
+const previews = import.meta.env.DEV
+  ? [
+      { path: "/preview/skills", Screen: lazy(() => import("./dev/skills")) },
+      { path: "/preview/skill", Screen: lazy(() => import("./dev/skill")) },
+      {
+        path: "/preview/skill-history",
+        Screen: lazy(() => import("./dev/skill-history")),
+      },
+      {
+        path: "/preview/new-skill",
+        Screen: lazy(() => import("./dev/new-skill")),
+      },
+      { path: "/preview/connect", Screen: lazy(() => import("./dev/connect")) },
+      { path: "/preview/share", Screen: lazy(() => import("./dev/share")) },
+      { path: "/preview/stack", Screen: lazy(() => import("./dev/stack")) },
+      { path: "/preview/people", Screen: lazy(() => import("./dev/people")) },
+    ]
+  : [];
+export function App() {
+  return (
+    <Routes>
+      {previews.map(({ path, Screen }) => (
+        <Route
+          key={path}
+          path={path}
+          element={
+            <Suspense>
+              <Screen />
+            </Suspense>
+          }
+        />
+      ))}
+      {Components && (
+        <Route
+          path="/components"
+          element={
+            <Suspense>
+              <Components />
+            </Suspense>
+          }
+        />
+      )}
+      <Route element={<AppShell />}>
+        <Route path="/" element={<AllSkills />} />
+        <Route path="/created" element={<Created />} />
+        <Route path="/shared" element={<Shared />} />
+        <Route path="/people" element={<People />} />
+        <Route path="/settings" element={<Settings />} />
+      </Route>
+    </Routes>
+  );
+}
