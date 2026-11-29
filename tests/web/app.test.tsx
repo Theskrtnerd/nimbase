@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -262,4 +263,80 @@ test("disconnects an agent from its sidebar menu", async () => {
     expect.objectContaining({ method: "DELETE" }),
   );
   expect(screen.queryByRole("button", { name: /Claude Code/ })).toBeNull();
+});
+
+test("account menu shows the identity and actions in order and opens Settings", async () => {
+  serve(session);
+  const user = await open();
+  await user.click(
+    await screen.findByRole("button", { name: /Callum Fraser/ }),
+  );
+  const menu = screen.getByRole("menu");
+  expect(menu.textContent).toBe(
+    session.user.name +
+      session.user.email +
+      "SettingsAppearanceSystemLightDarkSign out",
+  );
+  expect(
+    Array.from(
+      menu.querySelectorAll('[role^="menuitem"]'),
+      (item) => item.textContent,
+    ),
+  ).toEqual(["Settings", "System", "Light", "Dark", "Sign out"]);
+  await user.click(screen.getByRole("menuitem", { name: "Settings" }));
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
+});
+
+test("account appearance persists and follows live system changes", async () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => media);
+  const html = readFileSync("web/index.html", "utf8");
+  const script = new DOMParser()
+    .parseFromString(html, "text/html")
+    .querySelector("script")!.textContent;
+  const listeners = vi.spyOn(window, "addEventListener");
+  localStorage.setItem("nimbase-theme", "dark");
+  new Function(script)();
+  const subscriptions = listeners.mock.calls.slice();
+  listeners.mockRestore();
+  try {
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    serve(session);
+    const user = await open();
+    await user.click(
+      await screen.findByRole("button", { name: /Callum Fraser/ }),
+    );
+    const select = (name: string) =>
+      user.click(screen.getByRole("menuitemradio", { name }));
+    await select("Light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    await select("Dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(localStorage.getItem("nimbase-theme")).toBe("dark");
+    await select("System");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    media.matches = true;
+    media.dispatchEvent(new Event("change"));
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(
+      screen.getByRole("menuitemradio", { name: "System", checked: true }),
+    ).toBeTruthy();
+  } finally {
+    for (const [type, listener] of subscriptions)
+      window.removeEventListener(type, listener);
+    localStorage.removeItem("nimbase-theme");
+    document.documentElement.classList.remove("dark");
+  }
+});
+
+test("signs out from the account menu", async () => {
+  serve(session);
+  const user = await open();
+  await user.click(
+    await screen.findByRole("button", { name: /Callum Fraser/ }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+  expect(
+    await screen.findByRole("heading", { name: "Sign in to Nimbase" }),
+  ).toBeTruthy();
 });

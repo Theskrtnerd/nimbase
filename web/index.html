@@ -5,10 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <script>
       const preference = matchMedia("(prefers-color-scheme: dark)");
-      const syncTheme = () =>
-        document.documentElement.classList.toggle("dark", preference.matches);
+      const syncTheme = () => {
+        const choice = localStorage.getItem("nimbase-theme");
+        document.documentElement.classList.toggle(
+          "dark",
+          choice === "dark" || (choice !== "light" && preference.matches),
+        );
+      };
       syncTheme();
       preference.addEventListener("change", syncTheme);
+      window.addEventListener("nimbase-theme", syncTheme);
+      window.addEventListener("storage", syncTheme);
     </script>
     <title>Nimbase</title>
   </head>

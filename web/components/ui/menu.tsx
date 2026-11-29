@@ -36,14 +36,17 @@ export function MenuTrigger({
 }
 export function MenuContent({
   className,
+  width = "md",
   ...props
-}: ComponentProps<typeof R.Content>) {
+}: ComponentProps<typeof R.Content> & { width?: "sm" | "md" | "lg" }) {
   return (
     <R.Portal>
       <R.Content
-        sideOffset={4}
+        sideOffset={8}
+        collisionPadding={12}
         className={cn(
-          "min-w-menu rounded-card bg-surface shadow-pop z-20 p-1",
+          "rounded-card bg-surface shadow-pop motion-safe:data-[state=open]:animate-menu z-20 p-1.5",
+          { sm: "w-40", md: "w-55", lg: "w-65" }[width],
           className,
         )}
         {...props}
@@ -52,8 +55,8 @@ export function MenuContent({
   );
 }
 const item = cn(
-  "flex items-center justify-between gap-3 rounded-control",
-  "px-2.5 py-1.75 outline-none data-highlighted:bg-sub",
+  "flex items-center text-(length:--menu-font-size) text-ink gap-2.5 [&>svg]:size-3.75 [&>svg]:text-ink-soft rounded-control",
+  "px-2.5 py-2 outline-none data-highlighted:bg-sub",
 );
 export function MenuItem({
   danger,
@@ -62,7 +65,12 @@ export function MenuItem({
 }: ComponentProps<typeof R.Item> & { danger?: boolean }) {
   return (
     <R.Item
-      className={cn(item, danger && "text-danger", className)}
+      className={cn(
+        item,
+        danger &&
+          "text-danger [&>svg]:text-danger data-highlighted:bg-danger-wash",
+        className,
+      )}
       {...props}
     />
   );
@@ -75,9 +83,7 @@ export function MenuCheckboxItem({
   return (
     <R.CheckboxItem className={cn(item, className)} {...props}>
       {children}
-      <R.ItemIndicator>
-        <Check className="text-accent size-3" />
-      </R.ItemIndicator>
+      <Indicator />
     </R.CheckboxItem>
   );
 }
@@ -87,7 +93,56 @@ export function MenuSeparator({
 }: ComponentProps<typeof R.Separator>) {
   return (
     <R.Separator
-      className={cn("bg-line-soft mx-1.5 my-1 h-px", className)}
+      className={cn("bg-line-soft my-1.5 h-px", className)}
+      {...props}
+    />
+  );
+}
+
+function Indicator() {
+  return (
+    <R.ItemIndicator className="ml-auto">
+      <Check className="size-3.5" />
+    </R.ItemIndicator>
+  );
+}
+export const MenuRadioGroup = R.RadioGroup;
+export function MenuRadioItem({
+  children,
+  className,
+  ...props
+}: ComponentProps<typeof R.RadioItem>) {
+  return (
+    <R.RadioItem className={cn(item, className)} {...props}>
+      {children}
+      <Indicator />
+    </R.RadioItem>
+  );
+}
+export function MenuLabel({
+  className,
+  ...props
+}: ComponentProps<typeof R.Label>) {
+  return (
+    <R.Label
+      className={cn(
+        "px-2.5 py-2 text-(length:--menu-font-size) font-medium",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+export function MenuCaption({
+  className,
+  ...props
+}: ComponentProps<typeof R.Label>) {
+  return (
+    <R.Label
+      className={cn(
+        "text-caption text-ink-faint px-2.5 pt-1.75 pb-1",
+        className,
+      )}
       {...props}
     />
   );

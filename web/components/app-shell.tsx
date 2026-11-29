@@ -4,14 +4,29 @@ import { agents } from "../../shared/skills";
 import { request, ago, useResource } from "../lib/api";
 import { ConnectDialog } from "./connect-dialog";
 import { AgentLogo } from "./agent-logos";
+import { useTheme, setTheme } from "../lib/theme";
 import { Account } from "../session";
-import { Menu, MenuTrigger, MenuItem, MenuContent } from "./ui/menu";
+import {
+  Menu,
+  MenuTrigger,
+  MenuItem,
+  MenuLabel,
+  MenuCaption,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuContent,
+} from "./ui/menu";
 import { SidebarFooter } from "./ui/sidebar";
 import { useContext, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import {
   ChevronsUpDown,
   Contact,
+  Monitor,
+  Sun,
+  Moon,
+  LogOut,
   LayoutGrid,
   PanelLeft,
   Settings,
@@ -39,6 +54,7 @@ export const workspace = [
 ] as const;
 
 export function AppShell() {
+  const theme = useTheme();
   const account = useContext(Account)!;
   const [open, setOpen] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -90,7 +106,7 @@ export function AppShell() {
                       </Button>
                     </SidebarItem>
                   </MenuTrigger>
-                  <MenuContent>
+                  <MenuContent width="sm" align="start">
                     <MenuItem
                       danger
                       onSelect={async () => {
@@ -122,7 +138,7 @@ export function AppShell() {
               <MenuTrigger asChild>
                 <Button
                   variant="bare"
-                  className="text-ink h-auto w-full justify-between px-2.5 py-2 text-left font-normal"
+                  className="rounded-row hover:bg-sub data-[state=open]:bg-sub text-ink h-auto w-full justify-between px-2.5 py-2 text-left font-normal"
                 >
                   <span>
                     {account.session.user?.name}
@@ -133,8 +149,51 @@ export function AppShell() {
                   <ChevronsUpDown />
                 </Button>
               </MenuTrigger>
-              <MenuContent>
-                <MenuItem onSelect={account.signOut}>Sign out</MenuItem>
+              <MenuContent side="top" align="start">
+                <MenuLabel>
+                  <span className="block truncate">
+                    {account.session.user?.name}
+                  </span>
+                  <span className="text-caption text-ink-faint block truncate font-normal">
+                    {account.session.user?.email}
+                  </span>
+                </MenuLabel>
+                <MenuSeparator />
+                <MenuItem asChild>
+                  <Link to="/settings">
+                    <Settings />
+                    Settings
+                  </Link>
+                </MenuItem>
+                <MenuSeparator />
+                <MenuCaption>Appearance</MenuCaption>
+                <MenuRadioGroup
+                  aria-label="Appearance"
+                  value={theme}
+                  onValueChange={setTheme}
+                >
+                  {(
+                    [
+                      ["system", "System", Monitor],
+                      ["light", "Light", Sun],
+                      ["dark", "Dark", Moon],
+                    ] as const
+                  ).map(([value, label, Icon]) => (
+                    <MenuRadioItem
+                      key={value}
+                      value={value}
+                      onSelect={(event) => event.preventDefault()}
+                    >
+                      <Icon />
+                      {label}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+                <MenuSeparator />
+                <MenuItem onSelect={account.signOut}>
+                  <LogOut />
+                  Sign out
+                </MenuItem>
               </MenuContent>
             </Menu>
           </SidebarFooter>

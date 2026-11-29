@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { PanelLeft, Layers, Link } from "lucide-react";
+import { PanelLeft, Layers, Link, Eye, Pencil, Trash2 } from "lucide-react";
 import { Breadcrumb } from "../components/ui/breadcrumb";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
@@ -21,7 +21,10 @@ import {
   MenuTrigger,
   MenuContent,
   MenuItem,
-  MenuCheckboxItem,
+  MenuLabel,
+  MenuCaption,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
 } from "../components/ui/menu";
 import { Segmented } from "../components/ui/segmented";
@@ -94,18 +97,27 @@ export default function Components() {
     document.documentElement.classList.contains("dark"),
   );
   const [access, setAccess] = useState("Can use");
-  const [checked, setChecked] = useState(true);
+
   const menu = (
     <MenuContent>
-      <MenuItem>Can use</MenuItem>
-      <MenuCheckboxItem
-        checked={checked}
-        onCheckedChange={(v) => setChecked(v === true)}
-      >
-        Can edit
-      </MenuCheckboxItem>
+      <MenuLabel>Permissions</MenuLabel>
       <MenuSeparator />
-      <MenuItem danger>Remove</MenuItem>
+      <MenuCaption>Access level</MenuCaption>
+      <MenuRadioGroup value={access} onValueChange={setAccess}>
+        <MenuRadioItem value="Can use">
+          <Eye />
+          Can use
+        </MenuRadioItem>
+        <MenuRadioItem value="Can edit">
+          <Pencil />
+          Can edit
+        </MenuRadioItem>
+      </MenuRadioGroup>
+      <MenuSeparator />
+      <MenuItem danger>
+        <Trash2 />
+        Remove
+      </MenuItem>
     </MenuContent>
   );
   return (
@@ -237,7 +249,7 @@ export default function Components() {
           {menu}
         </Menu>
         <Menu>
-          <MenuTrigger>Can edit</MenuTrigger>
+          <MenuTrigger>{access}</MenuTrigger>
           {menu}
         </Menu>
       </Section>

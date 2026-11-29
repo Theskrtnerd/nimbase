@@ -4,6 +4,7 @@
 
 :root {
   color-scheme: light;
+  --menu-font-size: 12.5px;
   --paper: #fcfcfd;
   --sidebar: #f7f8fa;
   --surface: #ffffff;
@@ -131,7 +132,17 @@
   --spacing-sidebar: 232px;
   --spacing-dialog-wide: 680px;
   --spacing-dialog: 480px;
-  --spacing-menu: 168px;
+  --animate-menu: menu-enter 180ms ease-out;
+  @keyframes menu-enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
 }
 @layer base {
   body {
