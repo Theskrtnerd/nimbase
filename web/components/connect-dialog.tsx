@@ -58,18 +58,21 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
           onValueChange={setAgent}
         />
         {agent === "Cursor" ? (
-          <Button
-            className="self-start"
-            onClick={() =>
-              window.open(
-                "cursor://anysphere.cursor-deeplink/mcp/install?name=nimbase&config=" +
-                  encodeURIComponent(btoa(JSON.stringify({ url: address }))),
-                "_self",
-              )
-            }
-          >
-            Add to Cursor
-          </Button>
+          <>
+            <Button
+              className="self-start"
+              onClick={() =>
+                window.open(
+                  "cursor://anysphere.cursor-deeplink/mcp/install?name=nimbase&config=" +
+                    encodeURIComponent(btoa(JSON.stringify({ url: address }))),
+                  "_self",
+                )
+              }
+            >
+              Add to Cursor
+            </Button>
+            <CommandBlock command={address} prompt={false} />
+          </>
         ) : (
           <>
             <CommandBlock

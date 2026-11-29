@@ -204,7 +204,7 @@ test("connects each agent from the sidebar using the current origin", async () =
     expect(await navigator.clipboard.readText()).toBe(value);
   }
   await user.click(screen.getByRole("radio", { name: /^Cursor/ }));
-  expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(screen.getByText(location.origin + "/mcp")).toBeTruthy();
   const launch = vi.spyOn(window, "open").mockReturnValue(null);
   await user.click(screen.getByRole("button", { name: "Add to Cursor" }));
   const link = new URL(String(launch.mock.calls[0][0]));
