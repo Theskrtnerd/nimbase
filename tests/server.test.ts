@@ -1,3 +1,5 @@
+import { env } from "../server/env.js";
+import { devAuthEnabled } from "../server/dev-sign-in.js";
 import { beforeAll, afterAll, expect, test } from "vitest";
 import { makeSignature } from "better-auth/crypto";
 import { createApp } from "../server/app.js";
@@ -48,6 +50,7 @@ test("checks database health and anonymous session access", async () => {
   expect(await (await app.request("/api/session")).json()).toEqual({
     user: null,
     workspace: null,
+    devSignIn: false,
     providers: [],
   });
   expect((await app.request("/api/skills")).status).toBe(401);
@@ -61,6 +64,7 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
   const mine = api.workspace.parse(await result.json());
   expect(await (await callum.request("session")).json()).toEqual({
     workspace: mine,
+    devSignIn: false,
     providers: [],
     user: {
       id: callum.userId,
@@ -88,6 +92,7 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
     await (await callum.request("skills", "POST", input)).json(),
   );
   expect(created).toMatchObject({
+    instructions: input.instructions,
     version: 1,
     message: "Create skill",
     authorName: "Callum Fraser",
@@ -148,5 +153,72 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
         message: "Edit",
       }),
     ).rejects.toMatchObject({ status: 400 });
+  }
+});
+
+test("enables development sign-in only on loopback outside production", () => {
+  const local = {
+    APP_URL: "http://localhost:5173",
+    NIMBASE_AUTH_DISABLED: "true",
+  };
+  for (const host of ["localhost", "127.0.0.1", "[::1]"])
+    for (const flag of ["true", "1"])
+      expect(
+        devAuthEnabled({
+          ...local,
+          APP_URL: "http://" + host,
+          NIMBASE_AUTH_DISABLED: flag,
+        }),
+      ).toBe(true);
+  for (const override of [
+    { NODE_ENV: "production" },
+    { APP_URL: "https://localhost.example" },
+    { NIMBASE_AUTH_DISABLED: "TRUE" },
+    { NIMBASE_AUTH_DISABLED: "" },
+  ])
+    expect(devAuthEnabled({ ...local, ...override })).toBe(false);
+});
+test("guards request origin and reuses the sample identity with a session cookie", async () => {
+  const local = connect("", "memory://");
+  try {
+    await migrate(local);
+    const origin = "http://localhost:5173";
+    const app = createApp(
+      local,
+      createAuth(local, {
+        ...env,
+        APP_URL: origin,
+        NODE_ENV: "test",
+        NIMBASE_AUTH_DISABLED: "true",
+        NIMBASE_AUTH_DISABLED_AS: "",
+      }),
+    );
+    const sign = (headers: Record<string, string>) =>
+      app.request(origin + "/api/auth/dev/sign-in", {
+        method: "POST",
+        headers,
+      });
+    for (const headers of [
+      { host: "localhost:5173", origin: "http://localhost:4000" },
+      { host: "outside.example", origin: "" },
+      { host: "outside.example" },
+    ])
+      expect((await sign(headers as Record<string, string>)).status).toBe(403);
+    const first = await sign({ origin });
+    expect(first.status).toBe(200);
+    const identity = await first.json();
+    expect(identity.email).toBe("callum@brackenmoor.example");
+    expect(await (await sign({ host: "localhost:5173" })).json()).toEqual(
+      identity,
+    );
+    const session = await app.request("/api/session", {
+      headers: { cookie: first.headers.get("set-cookie")!.split(";")[0] },
+    });
+    expect(await session.json()).toMatchObject({
+      devSignIn: true,
+      user: { ...identity, name: "Callum Fraser" },
+    });
+  } finally {
+    if (local.kind === "pglite") await local.client.$client.close();
   }
 });

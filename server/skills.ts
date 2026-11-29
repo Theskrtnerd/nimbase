@@ -47,6 +47,7 @@ function document(
       "---\n" + stringify({ name, description }) + "---\n" + instructions,
   };
 }
+const header = /^---\r?\n([\s\S]*?)^---\r?$(?:\n|$)/m;
 function validate(name: string, files: File[]) {
   if (files.length > 50) throw new SkillError(400, "Use at most 50 files.");
   const paths = new Set<string>();
@@ -72,7 +73,7 @@ function validate(name: string, files: File[]) {
     if (Buffer.byteLength(content) > 1024 * 1024)
       throw new SkillError(400, "Keep each file within 1 MB.");
   }
-  const header = /^---\r?\n([\s\S]*?)^---\r?$(?:\n|$)/m;
+
   const content = files.find((f) => f.path === "SKILL.md")?.content;
   const match = content && header.exec(content);
   if (!match || match.index !== 0)
@@ -119,7 +120,10 @@ async function detail(db: Db, scope: ReturnType<typeof eq>, name: string) {
     .innerJoin(blob, eq(blob.hash, entry.blobHash))
     .where(eq(entry.versionId, id))
     .orderBy(entry.path);
-  return { ...rest, createdAt: createdAt.toISOString(), files };
+  const instructions = files
+    .find((f) => f.path === "SKILL.md")!
+    .content.replace(header, "");
+  return { ...rest, instructions, createdAt: createdAt.toISOString(), files };
 }
 export async function readSkill(db: Db, a: Access, name: string) {
   return detail(db, await access(db, a), name);

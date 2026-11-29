@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { Account } from "../session";
+import { Menu, MenuTrigger, MenuItem, MenuContent } from "./ui/menu";
+import { SidebarFooter } from "./ui/sidebar";
+import { useContext, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import {
+  ChevronsUpDown,
   Contact,
   LayoutGrid,
   PanelLeft,
@@ -15,6 +19,7 @@ import {
   SidebarItem,
 } from "./ui/sidebar";
 import { IconButton } from "./ui/icon-button";
+import { Button } from "./ui/button";
 
 export const views = [
   ["/", "All skills", LayoutGrid],
@@ -27,6 +32,7 @@ export const workspace = [
 ] as const;
 
 export function AppShell() {
+  const account = useContext(Account)!;
   const [open, setOpen] = useState(true);
   const { pathname } = useLocation();
   const toggle = (
@@ -57,13 +63,40 @@ export function AppShell() {
             <SidebarGroup>{links(views)}</SidebarGroup>
             <SidebarGroup caption="Workspace">{links(workspace)}</SidebarGroup>
           </nav>
+          <SidebarFooter>
+            <Menu>
+              <MenuTrigger asChild>
+                <Button
+                  variant="bare"
+                  className="text-ink h-auto w-full justify-between px-2.5 py-2 text-left font-normal"
+                >
+                  <span>
+                    {account.session.user?.name}
+                    <span className="text-label text-ink-faint block">
+                      {account.session.workspace?.name}
+                    </span>
+                  </span>
+                  <ChevronsUpDown />
+                </Button>
+              </MenuTrigger>
+              <MenuContent>
+                <MenuItem onSelect={account.signOut}>Sign out</MenuItem>
+              </MenuContent>
+            </Menu>
+          </SidebarFooter>
         </Sidebar>
       )}
-      <main className="min-w-0 flex-1">
-        <header className="border-line-soft flex h-12 items-center gap-3 border-b px-6">
-          {!open && toggle}
-          <Outlet />
-        </header>
+      <main className="relative min-w-0 flex-1 overflow-auto">
+        {!open && <div className="absolute top-2 left-2">{toggle}</div>}
+        <div className={!open ? "pl-10" : undefined}>
+          {["/people", "/settings", "/shared"].includes(pathname) ? (
+            <header className="border-line-soft flex h-12 items-center border-b px-6">
+              <Outlet />
+            </header>
+          ) : (
+            <Outlet />
+          )}
+        </div>
       </main>
     </div>
   );

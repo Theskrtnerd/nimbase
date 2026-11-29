@@ -1,12 +1,15 @@
 import { z } from "zod";
 export const skillName = z
-  .string()
-  .max(64)
+  .string("Add a name.")
+  .max(64, "Keep the name within 64 characters.")
   .regex(
     /^[a-z0-9]+(-[a-z0-9]+)*$/,
-    "Use lowercase letters, digits and single hyphens.",
+    "Use lowercase letters, digits and single hyphens in the name.",
   );
-export const description = z.string().min(1).max(1024);
+export const description = z
+  .string("Add a description.")
+  .min(1, "Add a description.")
+  .max(1024, "Keep the description within 1024 characters.");
 export const file = z.object({ path: z.string(), content: z.string() });
 export const createSkill = z.object({
   name: skillName,
@@ -28,10 +31,13 @@ export const summary = z.object({
 });
 export const skillList = z.array(summary);
 export const skillDetail = summary.extend({
+  instructions: z.string(),
   message: z.string(),
   files: z.array(file),
 });
-export const createWorkspace = z.object({ name: z.string().trim().min(1) });
+export const createWorkspace = z.object({
+  name: z.string("Add a name.").trim().min(1, "Add a name."),
+});
 export const workspace = createWorkspace.extend({
   id: z.string(),
   role: z.enum(["admin", "member"]),
@@ -41,6 +47,7 @@ export const session = z.object({
     .object({ id: z.string(), name: z.string(), email: z.email() })
     .nullable(),
   workspace: workspace.nullable(),
+  devSignIn: z.boolean(),
   providers: z.array(z.enum(["github", "google"])),
 });
 export const errorResponse = z.object({ message: z.string() });

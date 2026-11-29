@@ -37,17 +37,8 @@ export function createApp(database: Database, auth = createAuth(database)) {
   app.onError((error, c) => {
     if (error instanceof SkillError)
       return c.json({ message: error.message }, error.status);
-    if (error instanceof z.ZodError) {
-      const issue = error.issues[0];
-      return c.json(
-        {
-          message: [issue.path.join("."), issue.message]
-            .filter(Boolean)
-            .join(": "),
-        },
-        400,
-      );
-    }
+    if (error instanceof z.ZodError)
+      return c.json({ message: error.issues[0].message }, 400);
     console.error(error);
     return c.json({ message: "Server error." }, 500);
   });
@@ -62,6 +53,9 @@ export function createApp(database: Database, auth = createAuth(database)) {
       api.session.parse({
         user: login?.user ?? null,
         workspace: login ? await currentWorkspace(login.user.id) : null,
+        devSignIn: auth.options.plugins.some(
+          (plugin) => plugin.id === "nimbase-dev-sign-in",
+        ),
         providers: configuredProviders,
       }),
     );

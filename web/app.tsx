@@ -2,10 +2,12 @@ import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router";
 import { AllSkills } from "./pages/all-skills";
 import { AppShell } from "./components/app-shell";
-import { Created } from "./pages/created";
+
+import { SessionGate } from "./session";
 import { Shared } from "./pages/shared";
 import { People } from "./pages/people";
 import { Settings } from "./pages/settings";
+const Skill = lazy(() => import("./pages/skill"));
 const Components = import.meta.env.DEV
   ? lazy(() => import("./dev/components"))
   : null;
@@ -51,12 +53,22 @@ export function App() {
           }
         />
       )}
-      <Route element={<AppShell />}>
-        <Route path="/" element={<AllSkills />} />
-        <Route path="/created" element={<Created />} />
-        <Route path="/shared" element={<Shared />} />
-        <Route path="/people" element={<People />} />
-        <Route path="/settings" element={<Settings />} />
+      <Route element={<SessionGate />}>
+        <Route element={<AppShell />}>
+          <Route path="/" element={<AllSkills />} />
+          <Route path="/created" element={<AllSkills key="created" mine />} />
+          <Route
+            path="/skills/:name"
+            element={
+              <Suspense>
+                <Skill />
+              </Suspense>
+            }
+          />
+          <Route path="/shared" element={<Shared />} />
+          <Route path="/people" element={<People />} />
+          <Route path="/settings" element={<Settings />} />
+        </Route>
       </Route>
     </Routes>
   );
