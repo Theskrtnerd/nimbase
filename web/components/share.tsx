@@ -1,3 +1,4 @@
+import { UserMinus } from "lucide-react";
 import { useContext, useState } from "react";
 import { useNavigate } from "react-router";
 import { z } from "zod";
@@ -114,6 +115,9 @@ export function Share({
         />
         {query.trim() && (
           <div className="grid">
+            {members.data && groups.data && !matches.length && (
+              <p className="text-ink-faint">No people or teams found.</p>
+            )}
             {matches.map((s) => (
               <Button
                 disabled={action.busy}
@@ -162,6 +166,7 @@ export function Share({
                         save(access.grants.filter((other) => other !== g))
                       }
                     >
+                      <UserMinus />
                       Remove access
                     </MenuItem>
                   </MenuContent>

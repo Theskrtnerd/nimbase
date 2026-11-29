@@ -30,6 +30,7 @@ const session = {
   devSignIn: false,
 };
 const detail = {
+  createdByMe: true,
   name: "review",
   description: "Review changes",
   version: 1,
@@ -134,7 +135,9 @@ test("creates a team with members and edits its name and membership", async () =
   });
   await user.click(await screen.findByRole("tab", { name: "Teams" }));
   expect(await screen.findByText("No teams yet.")).toBeTruthy();
-  await user.click(await button("New team"));
+  const newTeam = await button("New team");
+  expect(newTeam.classList.contains("mb-4")).toBe(true);
+  await user.click(newTeam);
   await user.type(screen.getByLabelText("Name"), "Design");
   await user.click(screen.getByLabelText("Fern Vale"));
   routes.teams = [team];
@@ -207,10 +210,17 @@ test("invalid invite", async () => {
   expect(
     await screen.findByText("This invite link is no longer valid."),
   ).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Go to Nimbase" }).getAttribute("href"),
+  ).toBe("/");
 });
 test("shares with each subject, changes a level and removes access", async () => {
   const { user, fetch, routes } = open("/skills/review");
   await user.click(await button("Share"));
+  const search = screen.getByLabelText("Add a person or team");
+  await user.type(search, "unmatched");
+  await screen.findByText("No people or teams found.");
+  await user.clear(search);
   const grants: {
     id: string;
     kind: string;
@@ -298,21 +308,41 @@ test("confirms before deleting a skill", async () => {
 test("shared list summarizes each audience", async () => {
   open("/shared", {
     "skills?shared=me": [
-      { ...detail, sharedWith: { workspace: false, teams: 0, people: 0 } },
+      {
+        ...detail,
+        name: "private",
+        createdByMe: false,
+        sharedWith: { link: false, workspace: false, teams: 0, people: 0 },
+      },
+      {
+        ...detail,
+        name: "linked",
+        sharedWith: { link: true, workspace: false, teams: 0, people: 0 },
+      },
+      {
+        ...detail,
+        sharedWith: { link: false, workspace: false, teams: 0, people: 0 },
+      },
       {
         ...detail,
         name: "notes",
-        sharedWith: { workspace: true, teams: 1, people: 2 },
+        sharedWith: { link: false, workspace: true, teams: 1, people: 2 },
       },
       {
         ...detail,
         name: "plan",
-        sharedWith: { workspace: false, teams: 1, people: 2 },
+        sharedWith: { link: true, workspace: false, teams: 1, people: 2 },
       },
     ],
   });
   await screen.findByRole("columnheader", { name: "Shared with" });
-  for (const text of ["Only you", "Everyone", "1 team, 2 people"])
+  for (const text of [
+    "Only you",
+    "Everyone",
+    "1 team, 2 people, link",
+    "Not shared",
+    "Anyone with the link",
+  ])
     expect(screen.getByRole("cell", { name: text })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "New skill" })).toBeNull();
 });
@@ -344,6 +374,11 @@ test("compares versions, undoes the live version and restores a selection", asyn
   });
   await user.click(await screen.findByRole("tab", { name: "History" }));
   expect(await screen.findByText("1 line changed")).toBeTruthy();
+  const versionButton = await button("v2 · Revise");
+  expect(versionButton.classList.contains("text-left")).toBe(true);
+  const historyLayout = versionButton.closest("section")!.parentElement!;
+  expect(historyLayout.classList.contains("flex-col")).toBe(true);
+  expect(historyLayout.classList.contains("lg:flex-row")).toBe(true);
   expect(screen.getByText("Live")).toBeTruthy();
   expect(screen.getByText(/Fern's agent/)).toBeTruthy();
   expect(screen.getByText("Before").textContent).toBe("−Before");
@@ -414,6 +449,9 @@ test("shows an expired public link", async () => {
     "public/skills/expired": Response.json({}, { status: 404 }),
   });
   expect(await screen.findByText("This link is no longer valid.")).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Go to Nimbase" }).getAttribute("href"),
+  ).toBe("/");
 });
 const bundle = {
   name: "bundle",
@@ -489,4 +527,131 @@ test("opens a use-only stack from the sidebar", async () => {
   await screen.findByRole("row", { name: /review/ });
   for (const name of ["Add skills", "Share", "More"])
     expect(screen.queryByRole("button", { name })).toBeNull();
+});
+
+test.each([
+  [true, null, false, "Only you"],
+  [false, null, false, "Not shared"],
+  [false, "token", false, "Anyone with the link"],
+  [true, "token", true, "Anyone with the link"],
+] as const)(
+  "shows the skill audience for owner=%s link=%s grant=%s",
+  async (createdByMe, link, granted, label) => {
+    open("/skills/review", {
+      "skills/review": { ...detail, createdByMe },
+      "skills/review/access": {
+        ...permission,
+        link,
+        grants: granted
+          ? [
+              {
+                id: "t",
+                kind: "team",
+                name: "Design",
+                detail: "Team",
+                level: "edit",
+              },
+            ]
+          : [],
+      },
+    });
+    const panel = within(
+      (await screen.findByText("Shared with")).closest("aside")!,
+    );
+    expect(await panel.findByText(label)).toBeTruthy();
+    if (link) {
+      expect(panel.getByText("Can view")).toBeTruthy();
+      expect(panel.queryByText("Only you")).toBeNull();
+      expect(panel.queryByText("Not shared")).toBeNull();
+    }
+    if (granted) expect(panel.getByText("Design")).toBeTruthy();
+  },
+);
+
+test("links the stack breadcrumb to the index", async () => {
+  open("/stacks/bundle", {
+    stacks: [{ ...bundle, skillCount: 2 }],
+    "stacks/bundle": bundle,
+    "stacks/bundle/access": permission,
+  });
+  expect(
+    (await screen.findByRole("link", { name: "Stacks" })).getAttribute("href"),
+  ).toBe("/stacks");
+});
+test("lists accessible stacks with their descriptions and counts", async () => {
+  open("/stacks", { stacks: [{ ...bundle, skillCount: 2 }] });
+  const row = await screen.findByRole("row", { name: /bundle/ });
+  expect(
+    within(row).getByRole("link", { name: "bundle" }).getAttribute("href"),
+  ).toBe("/stacks/bundle");
+  expect(
+    within(row).getByRole("cell", { name: "Group of skills" }),
+  ).toBeTruthy();
+  expect(within(row).getByRole("cell", { name: "2" })).toBeTruthy();
+});
+test("opens the creation dialog from the empty stacks index", async () => {
+  const { user } = open("/stacks", { stacks: [] });
+  await screen.findByText("No stacks yet.");
+  await user.click(
+    within(screen.getByRole("main")).getByRole("button", { name: "New stack" }),
+  );
+  expect(await screen.findByRole("dialog", { name: "New stack" })).toBeTruthy();
+});
+
+test("only deletes a team after confirmation", async () => {
+  const { user, fetch, routes } = open("/people", { "DELETE teams/t": {} });
+  await user.click(await screen.findByRole("tab", { name: "Teams" }));
+  await user.click(await button("Design"));
+  await user.click(await button("Delete team"));
+  await screen.findByRole("dialog", { name: "Delete Design?" });
+  await screen.findByText("This removes the team and what was shared with it.");
+  await user.click(await button("Cancel"));
+  expect(fetch).not.toHaveBeenCalledWith(
+    "/api/teams/t",
+    expect.objectContaining({ method: "DELETE" }),
+  );
+  await user.click(await button("Delete team"));
+  routes.teams = [];
+  await user.click(await button("Delete"));
+  await screen.findByText("No teams yet.");
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/teams/t",
+    expect.objectContaining({ method: "DELETE" }),
+  );
+});
+
+test.each([
+  ["New skill", "Name", "Add a name."],
+  [
+    "New skill",
+    "Name",
+    "Use lowercase letters, digits and single hyphens in the name.",
+  ],
+  ["New skill", "Description", "Add a description."],
+  ["Edit", "Description", "Add a description."],
+])("focuses the invalid %s field %s for %s", async (dialog, field, message) => {
+  const editing = dialog === "Edit";
+  const { user } = open(editing ? "/skills/review" : "/", {
+    [editing ? "PUT skills/review" : "POST skills"]: Response.json(
+      { message },
+      { status: 400 },
+    ),
+  });
+  await user.click(await button(dialog));
+  const input = screen.getByLabelText(field);
+  expect(input.getAttribute("aria-required")).toBe("true");
+  await user.click(await button(editing ? "Save" : "Create"));
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect(document.activeElement).toBe(input);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+});
+
+test("places the scrollable file list before the card and sharing panel", async () => {
+  open("/skills/review");
+  const files = await screen.findByRole("navigation", { name: "Files" });
+  const layout = files.parentElement!;
+  expect(layout.classList.contains("flex-col")).toBe(true);
+  expect(layout.classList.contains("lg:flex-row")).toBe(true);
+  expect(files.classList.contains("overflow-x-auto")).toBe(true);
+  expect(files.nextElementSibling?.nextElementSibling?.tagName).toBe("ASIDE");
 });

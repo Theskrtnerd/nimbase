@@ -748,7 +748,7 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect(await (await admin.request(path)).json()).toMatchObject({
     createdByMe: false,
     access: "edit",
-    sharedWith: { workspace: false, teams: 0, people: 0 },
+    sharedWith: { link: false, workspace: false, teams: 0, people: 0 },
   });
   const conn = await connection(
     async (input, init) => app.fetch(new Request(input, init)),
@@ -953,6 +953,9 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect(await (await creator.request(extra + "/access")).json()).toMatchObject(
     { link: linked },
   );
+  expect(await (await creator.request(extra)).json()).toMatchObject({
+    sharedWith: { link: true },
+  });
   const publicPath = "/api/public/skills/" + linked;
   const published = await (await app.request(publicPath)).json();
   expect(Object.keys(published).sort()).toEqual([

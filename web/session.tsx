@@ -29,6 +29,9 @@ function Join({ token }: { token: string }) {
               ? "This invite link is no longer valid."
               : error}
           </p>
+          <Button asChild>
+            <a href="/">Go to Nimbase</a>
+          </Button>
         </Card>
       </main>
     );

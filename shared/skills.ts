@@ -31,6 +31,7 @@ export const summary = z.object({
   sharedWith: z
     .object({
       workspace: z.boolean(),
+      link: z.boolean(),
       teams: z.number(),
       people: z.number(),
     })

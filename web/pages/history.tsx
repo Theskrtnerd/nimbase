@@ -124,8 +124,8 @@ export function History({
   const action = useAction();
   return (
     <>
-      <div className="flex items-start gap-8">
-        <section className="w-100">
+      <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
+        <section className="lg:w-100">
           <h2 className="text-caption text-ink-faint px-2">Versions</h2>
           {list.data?.map((v) => (
             <ListRow
@@ -133,7 +133,7 @@ export function History({
               selected={selected === v.number}
               title={
                 <Button
-                  className="h-auto px-0"
+                  className="h-auto px-0 text-left"
                   variant="bare"
                   onClick={() => select(v.number)}
                 >

@@ -27,6 +27,7 @@ import {
   Sun,
   Moon,
   LogOut,
+  Unplug,
   Layers,
   LayoutGrid,
   PanelLeft,
@@ -184,6 +185,7 @@ export function AppShell() {
                       }
                     }}
                   >
+                    <Unplug />
                     Disconnect
                   </MenuItem>
                 </MenuContent>

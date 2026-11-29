@@ -1,4 +1,4 @@
-import { StackPage } from "./pages/stack";
+import { Stacks, StackPage } from "./pages/stack";
 import { PageHeader } from "./components/page-header";
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router";
@@ -82,6 +82,7 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="/stacks" element={<Stacks />} />
           <Route path="/stacks/:name" element={<StackPage />} />
           <Route path="*" element={<PageHeader>Page not found</PageHeader>} />
           <Route path="/shared" element={<AllSkills key="shared" shared />} />

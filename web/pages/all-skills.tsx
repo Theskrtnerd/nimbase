@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { PageHeader } from "../components/page-header";
 import { useState } from "react";
 import { useNavigate, Link } from "react-router";
@@ -13,6 +14,21 @@ import {
   TableCell,
 } from "../components/ui/table";
 import { SkillEditor } from "../components/skill-editor";
+function audience(row: z.infer<typeof skillList>[number]) {
+  const sharing = row.sharedWith;
+  const grants = sharing?.workspace
+    ? "Everyone"
+    : [
+        sharing?.teams &&
+          sharing.teams + (sharing.teams === 1 ? " team" : " teams"),
+        sharing?.people &&
+          sharing.people + (sharing.people === 1 ? " person" : " people"),
+      ]
+        .filter(Boolean)
+        .join(", ");
+  if (sharing?.link) return grants ? grants + ", link" : "Anyone with the link";
+  return grants || (row.createdByMe ? "Only you" : "Not shared");
+}
 export function AllSkills({
   mine = false,
   shared = false,
@@ -92,22 +108,7 @@ export function AllSkills({
                           {row.description}
                         </TableCell>
                         <TableCell className="max-lg:hidden">
-                          {row.sharedWith?.workspace
-                            ? "Everyone"
-                            : [
-                                row.sharedWith?.teams &&
-                                  row.sharedWith.teams +
-                                    (row.sharedWith.teams === 1
-                                      ? " team"
-                                      : " teams"),
-                                row.sharedWith?.people &&
-                                  row.sharedWith.people +
-                                    (row.sharedWith.people === 1
-                                      ? " person"
-                                      : " people"),
-                              ]
-                                .filter(Boolean)
-                                .join(", ") || "Only you"}
+                          {audience(row)}
                         </TableCell>
                         <TableCell className="font-mono">
                           v{row.version}

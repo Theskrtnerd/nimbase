@@ -18,10 +18,16 @@ export function SkillEditor({
   close: () => void;
   saved: (value: Detail) => void;
 }) {
+  const nameRef = useRef<HTMLInputElement>(null);
+  const descriptionRef = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const nameErrors = [
+    "Add a name.",
+    "Use lowercase letters, digits and single hyphens in the name.",
+  ];
   return (
     <Dialog
       open
@@ -58,7 +64,11 @@ export function SkillEditor({
                 ),
               );
             } catch (e) {
-              setError((e as Error).message);
+              const message = (e as Error).message;
+              setError(message);
+              if (nameErrors.includes(message)) nameRef.current?.focus();
+              if (message === "Add a description.")
+                descriptionRef.current?.focus();
               setBusy(false);
             }
           }}
@@ -66,12 +76,24 @@ export function SkillEditor({
           {!skill && (
             <label className="grid gap-1.5">
               <span className="text-label font-medium">Name</span>
-              <Input mono name="name" />
+              <Input
+                mono
+                name="name"
+                ref={nameRef}
+                aria-required
+                aria-invalid={nameErrors.includes(error)}
+              />
             </label>
           )}
           <label className="grid gap-1.5">
             <span className="text-label font-medium">Description</span>
-            <Input name="description" defaultValue={skill?.description} />
+            <Input
+              ref={descriptionRef}
+              aria-required
+              aria-invalid={error === "Add a description."}
+              name="description"
+              defaultValue={skill?.description}
+            />
           </label>
           <label className="grid gap-1.5">
             <span className="text-label font-medium">Instructions</span>

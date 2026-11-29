@@ -117,16 +117,18 @@ function Detail({ name }: { name: string }) {
                 />
               </TabsPanel>
               <TabsPanel value="Files" className="py-5">
-                <div className="flex items-start gap-6">
+                <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
                   <Files data={data} />
-                  <aside className="w-56">
+                  <aside className="lg:w-56">
                     <h2 className="text-caption text-ink-faint font-medium">
                       Shared with
                     </h2>
                     {access.error && (
                       <p className="text-danger">{access.error}</p>
                     )}
-                    {access.data?.grants.length === 0 && <p>Only you</p>}
+                    {access.data?.grants.length === 0 && !access.data.link && (
+                      <p>{data.createdByMe ? "Only you" : "Not shared"}</p>
+                    )}
                     {access.data?.grants.map((g) => (
                       <ListRow
                         key={g.kind + g.id}
@@ -139,6 +141,17 @@ function Detail({ name }: { name: string }) {
                         }
                       />
                     ))}
+                    {access.data?.link && (
+                      <ListRow
+                        className="-mx-2"
+                        title="Anyone with the link"
+                        trailing={
+                          <span className="text-label text-ink-faint">
+                            Can view
+                          </span>
+                        }
+                      />
+                    )}
                   </aside>
                 </div>
               </TabsPanel>
@@ -215,13 +228,16 @@ function Files({
   return (
     <>
       {" "}
-      <nav aria-label="Files" className="grid w-46 gap-1">
+      <nav
+        aria-label="Files"
+        className="flex gap-1 overflow-x-auto lg:grid lg:w-46 lg:overflow-visible"
+      >
         {data.files.map((f) => (
           <Button
             key={f.path}
             variant="bare"
             className={
-              "justify-start font-mono " +
+              "justify-start font-mono max-lg:shrink-0 " +
               (path === f.path ? "bg-accent-tint" : "")
             }
             aria-pressed={path === f.path}
@@ -252,7 +268,18 @@ export function PublicSkill() {
 function PublicDetail({ token }: { token: string }) {
   const path = "public/skills/" + encodeURIComponent(token);
   const { data, error } = useResource(path, publicSkill);
-  if (!data) return error ? <p>This link is no longer valid.</p> : null;
+  if (!data)
+    return error ? (
+      <main className="grid min-h-dvh place-items-center">
+        <Card className="grid w-80 gap-4 p-6">
+          <img alt="Nimbase" src="/mark.svg" className="size-6" />
+          <p role="alert">This link is no longer valid.</p>
+          <Button asChild>
+            <a href="/">Go to Nimbase</a>
+          </Button>
+        </Card>
+      </main>
+    ) : null;
   return (
     <>
       <header className="border-line-soft flex h-12 items-center gap-3 border-b px-6">
@@ -271,7 +298,7 @@ function PublicDetail({ token }: { token: string }) {
             Download
           </a>
         </Button>
-        <div className="flex items-start gap-6">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
           <Files data={data} />
         </div>
       </main>

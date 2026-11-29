@@ -30,7 +30,11 @@ export function Teams({
   const [selected, select] = useState<Team | null | undefined>();
   return (
     <>
-      {admin && <Button onClick={() => select(null)}>New team</Button>}
+      {admin && (
+        <Button className="mb-4" onClick={() => select(null)}>
+          New team
+        </Button>
+      )}
       {error && <p className="text-danger">{error}</p>}
       {data?.length === 0 && <p>No teams yet.</p>}
       {Boolean(data?.length) && (
@@ -96,6 +100,7 @@ function TeamEditor({
   const [name, setName] = useState(team?.name ?? "");
   const [ids, setIds] = useState(team?.members.map((m) => m.id) ?? []);
   const action = useAction();
+  const [deleting, confirm] = useState(false);
   function save() {
     return action.run(async () => {
       let target = id;
@@ -113,6 +118,37 @@ function TeamEditor({
       close();
     });
   }
+  if (deleting)
+    return (
+      <Dialog open onOpenChange={() => confirm(false)}>
+        <DialogContent title={"Delete " + (team?.name ?? name) + "?"}>
+          <p>This removes the team and what was shared with it.</p>
+          {action.error && (
+            <p role="alert" className="text-danger">
+              {action.error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="bare" onClick={() => confirm(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={action.busy}
+              onClick={() =>
+                action.run(async () => {
+                  await request("teams/" + id, z.unknown(), "DELETE");
+                  refresh();
+                  close();
+                })
+              }
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Dialog
       open
@@ -156,13 +192,7 @@ function TeamEditor({
             <Button
               disabled={action.busy}
               variant="danger"
-              onClick={() =>
-                action.run(async () => {
-                  await request("teams/" + id, z.unknown(), "DELETE");
-                  refresh();
-                  close();
-                })
-              }
+              onClick={() => confirm(true)}
             >
               Delete team
             </Button>

@@ -73,10 +73,11 @@ export async function access(
       access: level,
       createdByMe: owner,
       sharedWith: sql<{
+        link: boolean;
         workspace: boolean;
         teams: number;
         people: number;
-      }>`(select json_build_object('workspace',count(*) filter(where kind='workspace')>0,'teams',count(*) filter(where kind='team'),'people',count(*) filter(where kind='user')) from ${skillGrant} where ${skillGrant.skillId}=${skill.id})`,
+      }>`(select json_build_object('link', ${skill.link} is not null,'workspace',count(*) filter(where kind='workspace')>0,'teams',count(*) filter(where kind='team'),'people',count(*) filter(where kind='user')) from ${skillGrant} where ${skillGrant.skillId}=${skill.id})`,
     },
   };
 }

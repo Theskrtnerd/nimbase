@@ -147,6 +147,67 @@ function AddSkills({
     </Dialog>
   );
 }
+const stacksIndex = z.array(
+  z.object({ name: skillName, description, skillCount: z.number() }),
+);
+export function Stacks() {
+  const { data, error } = useResource("stacks", stacksIndex);
+  const refresh = useOutletContext<() => void>();
+  const [creating, create] = useState(false);
+  return (
+    <>
+      <PageHeader
+        actions={
+          <Button variant="primary" onClick={() => create(true)}>
+            New stack
+          </Button>
+        }
+      >
+        Stacks
+      </PageHeader>
+      <div className="p-6">
+        {error ||
+          (data && (
+            <Card>
+              {data.length ? (
+                <Table>
+                  <thead>
+                    <TableHeaderRow>
+                      {["Name", "Description", "Skills"].map((label) => (
+                        <TableHead key={label}>{label}</TableHead>
+                      ))}
+                    </TableHeaderRow>
+                  </thead>
+                  <tbody>
+                    {data.map((row) => (
+                      <TableRow
+                        key={row.name}
+                        className="hover:bg-sub relative"
+                      >
+                        <TableCell className="font-mono">
+                          <Link
+                            className="after:absolute after:inset-0"
+                            to={"/stacks/" + row.name}
+                          >
+                            {row.name}
+                          </Link>
+                        </TableCell>
+                        <TableCell>{row.description}</TableCell>
+                        <TableCell>{row.skillCount}</TableCell>
+                      </TableRow>
+                    ))}
+                  </tbody>
+                </Table>
+              ) : (
+                <p className="p-4">No stacks yet.</p>
+              )}
+            </Card>
+          ))}
+      </div>
+      {creating && <NewStack close={() => create(false)} refresh={refresh} />}
+    </>
+  );
+}
 export function StackPage() {
   const { name } = useParams();
   return <Detail key={name} name={name!} />;
@@ -165,7 +226,7 @@ function Detail({ name }: { name: string }) {
     <>
       <PageHeader>
         <Breadcrumb
-          parents={[{ label: "Stacks", href: "/" }]}
+          parents={[{ label: "Stacks", href: "/stacks" }]}
           current={{ label: name, mono: true }}
         />
       </PageHeader>

@@ -1,3 +1,4 @@
+import { LogOut, UserMinus } from "lucide-react";
 import { PageHeader } from "../components/page-header";
 import { z } from "zod";
 import { Invite } from "../components/invite";
@@ -129,6 +130,11 @@ export function People() {
                               ))}
                               <MenuSeparator />
                               <MenuItem danger onSelect={() => change(p.id!)}>
+                                {p.id === account?.session.user?.id ? (
+                                  <LogOut />
+                                ) : (
+                                  <UserMinus />
+                                )}
                                 {p.id === account?.session.user?.id
                                   ? "Leave workspace"
                                   : "Remove from workspace"}
