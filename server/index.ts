@@ -1,4 +1,7 @@
 import { serve } from "@hono/node-server";
-import { app } from "./app.js";
+import { createApp } from "./app.js";
+import { connect, migrate } from "./db/client.js";
 import { env } from "./env.js";
-serve({ fetch: app.fetch, port: env.PORT });
+const db = connect();
+await migrate(db);
+serve({ fetch: createApp(db).fetch, port: env.PORT });
