@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { zipSync, strToU8 } from "fflate";
 import { Hono, type Context } from "hono";
 import { connectorRoutes } from "./mcp/routes.js";
 import {
@@ -9,6 +10,9 @@ import {
   user,
   team,
   teamMember,
+  stack,
+  stackSkill,
+  stackGrant,
   skillGrant,
   skill,
 } from "./db/schema.js";
@@ -20,11 +24,16 @@ import type { Database } from "./db/client.js";
 import { workspace, membership } from "./db/schema.js";
 import { configuredProviders, createAuth } from "./auth.js";
 import {
+  access,
+  history,
+  historyVersion,
+  publicSkill,
   skillPermission,
   requireEdit,
   lockWorkspace,
   type Db,
   listSkills,
+  skillSummaries,
   readSkill,
   saveSkill,
   SkillError,
@@ -40,7 +49,7 @@ async function body<T>(c: Context, schema: z.ZodType<T>) {
   return schema.parse(value);
 }
 export function createApp(database: Database, auth = createAuth(database)) {
-  const db = database.client;
+  const db: Db = database.client;
   const app = new Hono<{ Variables: { userId: string; access: Access } }>();
   async function currentWorkspace(userId: string) {
     const [row] = await db
@@ -85,6 +94,29 @@ export function createApp(database: Database, auth = createAuth(database)) {
     if (!row) throw new SkillError(404, "Invite not found.");
     return c.json(row);
   });
+  function download(value: {
+    name: string;
+    files: { path: string; content: string }[];
+  }) {
+    const archive = zipSync(
+      Object.fromEntries(
+        value.files.map((f) => [value.name + "/" + f.path, strToU8(f.content)]),
+      ),
+      { level: 0 },
+    );
+    return new Response(new Uint8Array(archive), {
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Disposition": 'attachment; filename="' + value.name + '.zip"',
+      },
+    });
+  }
+  app.get("/api/public/skills/:token", async (c) =>
+    c.json(await publicSkill(db, c.req.param("token"))),
+  );
+  app.get("/api/public/skills/:token/download", async (c) =>
+    download(await publicSkill(db, c.req.param("token"))),
+  );
   app.use("/api/*", async (c, next) => {
     const login = await auth.api.getSession({ headers: c.req.raw.headers });
     if (!login) return c.json({ message: "Sign in first." }, 401);
@@ -253,6 +285,21 @@ export function createApp(database: Database, auth = createAuth(database)) {
               ),
             ),
           );
+        await tx
+          .delete(stackGrant)
+          .where(
+            and(
+              eq(stackGrant.kind, "user"),
+              eq(stackGrant.subjectId, uid),
+              inArray(
+                stackGrant.stackId,
+                tx
+                  .select({ id: stack.id })
+                  .from(stack)
+                  .where(eq(stack.workspaceId, workspaceId)),
+              ),
+            ),
+          );
         await tx.delete(membership).where(eq(membership.userId, uid));
       }
     });
@@ -328,7 +375,12 @@ export function createApp(database: Database, auth = createAuth(database)) {
             .from(skill)
             .where(eq(skill.workspaceId, old.id))
             .limit(1);
-          if (members.length > 1 || skills.length)
+          const stacks = await tx
+            .select({ id: stack.id })
+            .from(stack)
+            .where(eq(stack.workspaceId, old.id))
+            .limit(1);
+          if (members.length > 1 || skills.length || stacks.length)
             throw new SkillError(
               409,
               "You already belong to " + old.name + ".",
@@ -371,6 +423,11 @@ export function createApp(database: Database, auth = createAuth(database)) {
           .delete(skillGrant)
           .where(
             and(eq(skillGrant.kind, "team"), eq(skillGrant.subjectId, id)),
+          );
+        await tx
+          .delete(stackGrant)
+          .where(
+            and(eq(stackGrant.kind, "team"), eq(stackGrant.subjectId, id)),
           );
         await tx.delete(team).where(eq(team.id, id));
         return null;
@@ -430,13 +487,14 @@ export function createApp(database: Database, auth = createAuth(database)) {
     });
     return c.json(result, 201);
   });
-  app.use("/api/skills/*", async (c, next) => {
-    const userId = c.get("userId");
-    const row = await currentWorkspace(userId);
-    if (!row) throw new SkillError(403, "Join a workspace first.");
-    c.set("access", { workspaceId: row.id, userId });
-    await next();
-  });
+  for (const path of ["/api/skills/*", "/api/stacks/*"])
+    app.use(path, async (c, next) => {
+      const userId = c.get("userId");
+      const row = await currentWorkspace(userId);
+      if (!row) throw new SkillError(403, "Join a workspace first.");
+      c.set("access", { workspaceId: row.id, userId });
+      await next();
+    });
   app.get("/api/skills", async (c) =>
     c.json(
       await listSkills(
@@ -468,79 +526,116 @@ export function createApp(database: Database, auth = createAuth(database)) {
       }),
     ),
   );
-  app.on(["GET", "PUT"], "/api/skills/:name/access", async (c) =>
-    c.json(
-      await db.transaction(async (tx) => {
-        const a = c.get("access");
-        await lockWorkspace(tx, a.workspaceId);
-        const { id, level, canDelete, canChangeAccess } = await skillPermission(
-          tx,
-          a,
-          c.req.param("name"),
-        );
-        const { people, teams } = await directory(tx, a.workspaceId);
-        const [ws] = await tx
-          .select()
-          .from(workspace)
-          .where(eq(workspace.id, a.workspaceId));
-        const subjects = [
-          {
-            kind: "workspace",
-            id: ws.id,
-            name: ws.name,
-            detail: "Workspace · " + people.length + " people",
-          },
-          ...teams.map((t) => ({
-            kind: "team",
-            id: t.id,
-            name: t.name,
-            detail: "Team · " + t.members.length + " people",
-          })),
-          ...people.map((p) => ({
-            kind: "user",
-            id: p.id,
-            name: p.name,
-            detail: p.email,
-          })),
-        ];
-        if (c.req.method === "PUT") {
-          requireEdit(level);
-          const { grants } = await body(c, api.replaceGrants);
-          const rows = grants.map((g) => {
-            const subjectId = g.id ?? (g.kind === "workspace" ? ws.id : "");
-            if (!subjects.some((s) => s.kind === g.kind && s.id === subjectId))
-              throw new SkillError(400, "Choose a subject in this workspace.");
-            return { skillId: id, kind: g.kind, subjectId, level: g.level };
-          });
-          if (
-            new Set(rows.map((g) => g.kind + ":" + g.subjectId)).size !==
-            rows.length
-          )
-            throw new SkillError(400, "Choose each subject once.");
-          await tx.delete(skillGrant).where(eq(skillGrant.skillId, id));
-          if (rows.length) await tx.insert(skillGrant).values(rows);
-        }
-        const grants = (
-          await tx.select().from(skillGrant).where(eq(skillGrant.skillId, id))
-        ).map((g) => ({
-          ...subjects.find((s) => s.kind === g.kind && s.id === g.subjectId)!,
-          level: g.level,
-        }));
-        const permission =
-          c.req.method === "PUT"
-            ? await skillPermission(tx, a, c.req.param("name")).catch(
-                (e: unknown) => {
-                  if (e instanceof SkillError && e.status === 404) return null;
-                  throw e;
-                },
+  for (const resource of [skill, stack]) {
+    const grant = resource === skill ? skillGrant : stackGrant;
+    const key = grant === skillGrant ? skillGrant.skillId : stackGrant.stackId;
+    app.on(
+      ["GET", "PUT"],
+      resource === skill
+        ? "/api/skills/:name/access"
+        : "/api/stacks/:name/access",
+      async (c) =>
+        c.json(
+          await db.transaction(async (tx) => {
+            const a = c.get("access");
+            await lockWorkspace(tx, a.workspaceId);
+            const { id, level, canDelete, canChangeAccess } =
+              await skillPermission(tx, a, c.req.param("name"), resource);
+            const { people, teams } = await directory(tx, a.workspaceId);
+            const [ws] = await tx
+              .select()
+              .from(workspace)
+              .where(eq(workspace.id, a.workspaceId));
+            const subjects = [
+              {
+                kind: "workspace",
+                id: ws.id,
+                name: ws.name,
+                detail: "Workspace · " + people.length + " people",
+              },
+              ...teams.map((t) => ({
+                kind: "team",
+                id: t.id,
+                name: t.name,
+                detail: "Team · " + t.members.length + " people",
+              })),
+              ...people.map((p) => ({
+                kind: "user",
+                id: p.id,
+                name: p.name,
+                detail: p.email,
+              })),
+            ];
+            if (c.req.method === "PUT") {
+              requireEdit(level);
+              const { grants } = await body(c, api.replaceGrants);
+              const rows = grants.map((g) => {
+                const subjectId = g.id ?? (g.kind === "workspace" ? ws.id : "");
+                if (
+                  !subjects.some((s) => s.kind === g.kind && s.id === subjectId)
+                )
+                  throw new SkillError(
+                    400,
+                    "Choose a subject in this workspace.",
+                  );
+                return { kind: g.kind, subjectId, level: g.level };
+              });
+              if (
+                new Set(rows.map((g) => g.kind + ":" + g.subjectId)).size !==
+                rows.length
               )
-            : { level, canChangeAccess, canDelete };
-        return permission
-          ? api.skillAccess.parse({ ...permission, grants })
-          : null;
-      }),
-    ),
-  );
+                throw new SkillError(400, "Choose each subject once.");
+              await tx.delete(grant).where(eq(key, id));
+              if (rows.length) {
+                if (grant === skillGrant)
+                  await tx
+                    .insert(skillGrant)
+                    .values(rows.map((r) => ({ ...r, skillId: id })));
+                else
+                  await tx
+                    .insert(stackGrant)
+                    .values(rows.map((r) => ({ ...r, stackId: id })));
+              }
+            }
+            const grants = (
+              await tx.select().from(grant).where(eq(key, id))
+            ).map((g) => ({
+              ...subjects.find(
+                (s) => s.kind === g.kind && s.id === g.subjectId,
+              )!,
+              level: g.level,
+            }));
+            const permission =
+              c.req.method === "PUT"
+                ? await skillPermission(
+                    tx,
+                    a,
+                    c.req.param("name"),
+                    resource,
+                  ).catch((e: unknown) => {
+                    if (e instanceof SkillError && e.status === 404)
+                      return null;
+                    throw e;
+                  })
+                : { level, canChangeAccess, canDelete };
+            return permission
+              ? api.skillAccess.parse({
+                  ...permission,
+                  grants,
+                  ...(resource === skill
+                    ? (
+                        await tx
+                          .select({ link: skill.link })
+                          .from(skill)
+                          .where(eq(skill.id, id))
+                      )[0]
+                    : {}),
+                })
+              : null;
+          }),
+        ),
+    );
+  }
   app.delete("/api/skills/:name", async (c) => {
     const a = c.get("access");
     await db.transaction(async (tx) => {
@@ -554,6 +649,171 @@ export function createApp(database: Database, auth = createAuth(database)) {
       await tx.delete(skill).where(eq(skill.id, p.id));
     });
     return c.body(null, 204);
+  });
+
+  app.get("/api/skills/:name/download", async (c) =>
+    download(await readSkill(db, c.get("access"), c.req.param("name"))),
+  );
+  app.get("/api/skills/:name/versions", async (c) =>
+    c.json(await history(db, c.get("access"), c.req.param("name"))),
+  );
+  app.get("/api/skills/:name/versions/:number", async (c) =>
+    c.json(
+      await db.transaction(
+        async (tx) => {
+          const { id } = await skillPermission(
+            tx,
+            c.get("access"),
+            c.req.param("name"),
+          );
+          return historyVersion(
+            tx,
+            id,
+            z.coerce.number().int().positive().parse(c.req.param("number")),
+          );
+        },
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+      ),
+    ),
+  );
+  app.post("/api/skills/:name/restore", async (c) =>
+    c.json(
+      await saveSkill(db, c.get("access"), c.req.param("name"), {
+        kind: "restore",
+        ...(await body(c, z.object({ version: z.number().int().positive() }))),
+      }),
+    ),
+  );
+  app.put("/api/skills/:name/link", async (c) => {
+    const a = c.get("access"),
+      { enabled } = await body(c, z.object({ enabled: z.boolean() }));
+    return c.json(
+      await db.transaction(async (tx) => {
+        await lockWorkspace(tx, a.workspaceId);
+        const p = await skillPermission(tx, a, c.req.param("name"));
+        requireEdit(p.level);
+        const [row] = await tx
+          .update(skill)
+          .set({
+            link: enabled
+              ? sql`coalesce(${skill.link},${randomBytes(32).toString("base64url")})`
+              : null,
+          })
+          .where(eq(skill.id, p.id))
+          .returning({ token: skill.link });
+        return row;
+      }),
+    );
+  });
+  app.get("/api/stacks", async (c) =>
+    c.json(
+      await db.transaction(
+        async (tx) => {
+          const p = await access(tx, c.get("access"), stack);
+          return tx
+            .select({
+              name: stack.name,
+              description: stack.description,
+              level: p.fields.access,
+              skillCount: sql<number>`(select count(*)::int from ${stackSkill} where ${stackSkill.stackId}=${stack.id})`,
+            })
+            .from(stack)
+            .where(p.scope)
+            .orderBy(stack.name);
+        },
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+      ),
+    ),
+  );
+  app.post("/api/stacks", async (c) => {
+    const input = await body(
+        c,
+        api.createSkill.pick({ name: true, description: true }),
+      ),
+      a = c.get("access");
+    return c.json(
+      await db.transaction(async (tx) => {
+        await lockWorkspace(tx, a.workspaceId);
+        await access(tx, a, stack);
+        const [row] = await tx
+          .insert(stack)
+          .values({ ...input, workspaceId: a.workspaceId, createdBy: a.userId })
+          .onConflictDoNothing()
+          .returning({ name: stack.name, description: stack.description });
+        if (!row) throw new SkillError(409, "Choose another stack name.");
+        return { ...row, level: "edit", canDelete: true, skills: [] };
+      }),
+      201,
+    );
+  });
+  app.on(["GET", "PUT", "DELETE"], "/api/stacks/:name", async (c) => {
+    const a = c.get("access");
+    const result = await db.transaction(async (tx) => {
+      await lockWorkspace(tx, a.workspaceId);
+      const p = await skillPermission(tx, a, c.req.param("name"), stack);
+      const where = eq(stack.id, p.id);
+      if (c.req.method === "DELETE") {
+        if (!p.canDelete)
+          throw new SkillError(
+            403,
+            "Only the creator or an admin can delete this stack.",
+          );
+        await tx.delete(stack).where(where);
+        return null;
+      }
+      if (c.req.method === "PUT") {
+        requireEdit(p.level);
+        const { description, skills } = await body(
+          c,
+          z.object({
+            description: api.description.optional(),
+            skills: z.array(api.skillName).optional(),
+          }),
+        );
+        if (description)
+          await tx.update(stack).set({ description }).where(where);
+        if (skills) {
+          if (new Set(skills).size !== skills.length)
+            throw new SkillError(400, "Choose each skill once.");
+          const rows = [];
+          for (const [position, name] of skills.entries()) {
+            const permission = await skillPermission(tx, a, name);
+            requireEdit(permission.level);
+            rows.push({ position, skillId: permission.id, stackId: p.id });
+          }
+          await tx.delete(stackSkill).where(eq(stackSkill.stackId, p.id));
+          if (rows.length) await tx.insert(stackSkill).values(rows);
+        }
+      }
+      const [row] = await tx
+        .select({ name: stack.name, description: stack.description })
+        .from(stack)
+        .where(where);
+      const names = await tx
+        .select({ name: skill.name })
+        .from(stackSkill)
+        .innerJoin(skill, eq(stackSkill.skillId, skill.id))
+        .where(eq(stackSkill.stackId, p.id))
+        .orderBy(stackSkill.position);
+      const summaries = new Map(
+        (
+          await skillSummaries(
+            tx,
+            a,
+            false,
+            false,
+            names.map((s) => s.name),
+          )
+        ).map((s) => [s.name, s]),
+      );
+      return {
+        ...row,
+        level: p.level,
+        canDelete: p.canDelete,
+        skills: names.map((s) => summaries.get(s.name)!),
+      };
+    });
+    return result ? c.json(result) : c.body(null, 204);
   });
   return app;
 }

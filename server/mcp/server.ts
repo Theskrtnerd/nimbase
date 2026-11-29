@@ -4,6 +4,8 @@ import { z } from "zod";
 import { guide } from "./guide.js";
 import { agentSave, skillName } from "../../shared/skills.js";
 import {
+  history,
+  shareSkill,
   listSkills,
   readSkill,
   saveSkill,
@@ -217,6 +219,78 @@ export async function handleMcp(
           .insert(agentFeedback)
           .values({ ...a, whatHappened: what_happened, agentName: agent });
         return "Thanks for reporting the issue.";
+      }),
+  );
+  const name = skillName.describe("The skill's name, as find_skills lists it.");
+  server.registerTool(
+    "skill_history",
+    {
+      description:
+        "List a skill's versions, newest first, with each change and its author.",
+      inputSchema: z.object({ name }),
+      annotations,
+    },
+    ({ name }) =>
+      run(async (a) =>
+        (await history(db, a, name))
+          .map((v) =>
+            `v${v.number} · ${v.message} · ${v.authorName}${v.authorAgent ? " (" + v.authorAgent + ")" : ""} · ${v.createdAt.toISOString()}`.replace(
+              /\s+/gu,
+              " ",
+            ),
+          )
+          .join("\n"),
+      ),
+  );
+  server.registerTool(
+    "restore_skill",
+    {
+      description:
+        "Bring an earlier version of a skill back as the live version.",
+      inputSchema: z.object({
+        name,
+        version: z
+          .number()
+          .int()
+          .positive()
+          .describe("Version number from skill_history to restore."),
+      }),
+    },
+    ({ name, version }) =>
+      run(async (a) => {
+        const saved = await saveSkill(
+          db,
+          a,
+          name,
+          { kind: "restore", version },
+          agent,
+        );
+        return "Saved v" + saved.version + " at " + origin + "/skills/" + name;
+      }),
+  );
+  server.registerTool(
+    "share_skill",
+    {
+      description: "Give one person, team or the workspace access to a skill.",
+      inputSchema: z.object({
+        name,
+        with: z
+          .string()
+          .min(1)
+          .describe(
+            "workspace for everyone, a member's email, or a team's name.",
+          ),
+        level: z
+          .enum(["use", "edit"])
+          .describe("Whether the recipient can use or edit the skill."),
+      }),
+    },
+    ({ name, with: target, level }) =>
+      run(async (a) => {
+        await shareSkill(db, a, name, target, level);
+        return (
+          target.replace(/\s+/gu, " ") + " can now " + level + " " + name + "."
+        );
       }),
   );
   const transport = new WebStandardStreamableHTTPServerTransport({

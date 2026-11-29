@@ -26,6 +26,14 @@ Before you update a skill, read its current version with use_skill and change on
 
 Never put secrets, keys or personal data in a skill.
 
+## Sharing a skill
+
+A new skill is private to the person who saved it. When they want others to have it, call share_skill with the skill's name, who to share it with (workspace for everyone, a member's email, or a team's name) and a level: use or edit. If the person has not said who should get it, ask.
+
+## History
+
+skill_history lists a skill's versions. restore_skill brings an earlier version back as a new version. Use it when the person asks to undo a change.
+
 ## When Nimbase gets in your way
 
 Call report_issue with what you tried, what happened and what you expected. Then carry on.`;

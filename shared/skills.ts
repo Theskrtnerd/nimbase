@@ -105,6 +105,7 @@ export const teams = z.array(
 export const invite = z.object({ token: z.string().nullable() });
 export const invitePreview = z.object({ workspace: z.string() });
 export const skillAccess = z.object({
+  link: z.string().nullable().optional(),
   level,
   canChangeAccess: z.boolean(),
   canDelete: z.boolean(),

@@ -99,6 +99,7 @@ export const skill = pgTable(
     workspaceId: workspaceRef(),
     name: text().notNull(),
     description: text().notNull(),
+    link: text().unique(),
     createdBy: text("created_by")
       .notNull()
       .references(() => user.id),
@@ -378,4 +379,48 @@ export const skillGrant = pgTable(
     level: grantLevel().notNull(),
   },
   (t) => [primaryKey({ columns: [t.skillId, t.kind, t.subjectId] })],
+);
+
+export const stack = pgTable(
+  "stack",
+  {
+    id: id(),
+    workspaceId: workspaceRef(),
+    name: text().notNull(),
+    description: text().notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => user.id),
+    createdAt: created(),
+  },
+  (t) => [unique().on(t.workspaceId, t.name)],
+);
+export const stackGrant = pgTable(
+  "stack_grant",
+  {
+    stackId: text("stack_id")
+      .notNull()
+      .references(() => stack.id, { onDelete: "cascade" }),
+    kind: grantKind().notNull(),
+    subjectId: text("subject_id").notNull(),
+    level: grantLevel().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.stackId, t.kind, t.subjectId] })],
+);
+
+export const stackSkill = pgTable(
+  "stack_skill",
+  {
+    stackId: text("stack_id")
+      .notNull()
+      .references(() => stack.id, { onDelete: "cascade" }),
+    skillId: text("skill_id")
+      .notNull()
+      .references(() => skill.id, { onDelete: "cascade" }),
+    position: integer().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.stackId, t.skillId] }),
+    unique().on(t.stackId, t.position),
+  ],
 );

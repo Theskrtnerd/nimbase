@@ -1,3 +1,4 @@
+import { unzipSync, strFromU8 } from "fflate";
 import { betterAuth } from "better-auth";
 import { randomBytes, createHash } from "node:crypto";
 import { env } from "../server/env.js";
@@ -398,7 +399,10 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     "find_skills",
     "get_guide",
     "report_issue",
+    "restore_skill",
     "save_skill",
+    "share_skill",
+    "skill_history",
     "use_skill",
   ]);
   expect((await call("get_guide")).isError).toBe(true);
@@ -442,6 +446,38 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   expect((await call("use_skill", { name: "draft", file: "a" })).isError).toBe(
     true,
   );
+  const historyLines = (
+    await call("skill_history", { name: "draft" })
+  ).content[0].text.split("\n");
+  expect(historyLines).toHaveLength(2);
+  expect(historyLines[0]).toMatch(/^v2 .*Callum Fraser.*Claude Code/);
+  expect((await call("skill_history", { name: "missing" })).isError).toBe(true);
+  expect(
+    (await call("restore_skill", { name: "draft", version: 1 })).content[0]
+      .text,
+  ).toMatch(/v3 .*\/skills\/draft$/);
+  expect(
+    (await call("restore_skill", { name: "draft", version: 99 })).isError,
+  ).toBe(true);
+  expect(
+    (
+      await call("share_skill", {
+        name: "draft",
+        with: "workspace",
+        level: "use",
+      })
+    ).content[0].text,
+  ).toContain("workspace can now use draft");
+  for (const target of ["Absent", "absent@fenmere.example"])
+    expect(
+      (
+        await call("share_skill", {
+          name: "draft",
+          with: target,
+          level: "edit",
+        })
+      ).isError,
+    ).toBe(true);
   expect(
     (await call("report_issue", { what_happened: "Missing example" }))
       .content[0].text,
@@ -776,6 +812,191 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   const direct = { kind: "user", id: reader.userId },
     group = { kind: "team", id: team },
     all = { kind: "workspace" };
+  const stackPath = "stacks/ordered";
+  const create = { name: "ordered", description: "Ordered skills" };
+  expect((await creator.request("stacks", "POST", create)).status).toBe(201);
+  expect((await creator.request("stacks", "POST", create)).status).toBe(409);
+  expect((await reader.request(stackPath)).status).toBe(404);
+  expect((await outsider.request(stackPath)).status).toBe(404);
+  await creator.request("skills", "POST", {
+    ...draft,
+    name: "extra",
+    files: [{ path: "notes/example", content: "Example" }],
+  });
+  await admin.request("skills", "POST", { ...draft, name: "restricted" });
+  const updateStack = (skills: string[]) =>
+    creator.request(stackPath, "PUT", { skills });
+  expect((await updateStack(["restricted"])).status).toBe(404);
+  expect(await (await updateStack(["guide", "extra"])).json()).toMatchObject({
+    level: "edit",
+    canDelete: true,
+    skills: [{ name: "guide" }, { name: "extra" }],
+  });
+  const stackGrants = (grants: unknown[]) =>
+    creator.request(stackPath + "/access", "PUT", { grants });
+  await stackGrants([{ ...group, level: "use" }]);
+  expect(await (await reader.request("stacks")).json()).toMatchObject([
+    { level: "use", skillCount: 2 },
+  ]);
+  expect((await reader.request("skills/restricted")).status).toBe(404);
+  expect((await reader.request(stackPath, "PUT", { skills: [] })).status).toBe(
+    403,
+  );
+  expect(
+    (await reader.request(path + "/restore", "POST", { version: 1 })).status,
+  ).toBe(403);
+  expect(
+    (await reader.request(path + "/link", "PUT", { enabled: true })).status,
+  ).toBe(403);
+  expect(
+    (await tool("restore_skill", { name: "guide", version: 1 })).isError,
+  ).toBe(true);
+  expect(
+    (
+      await tool("share_skill", {
+        name: "guide",
+        with: "workspace",
+        level: "edit",
+      })
+    ).isError,
+  ).toBe(true);
+  await stackGrants([{ ...direct, level: "edit" }]);
+  expect((await reader.request(stackPath, "DELETE")).status).toBe(403);
+  expect(
+    (await reader.request(stackPath, "PUT", { skills: ["restricted"] })).status,
+  ).toBe(404);
+  await admin.request("skills/restricted/access", "PUT", {
+    grants: [{ ...direct, level: "use" }],
+  });
+  expect(
+    (await reader.request(stackPath, "PUT", { skills: ["restricted"] })).status,
+  ).toBe(403);
+  expect(await (await reader.request(stackPath)).json()).toMatchObject({
+    skills: [{ name: "guide" }, { name: "extra" }],
+  });
+  await stackGrants([{ ...all, level: "use" }]);
+  await set([{ ...direct, level: "edit" }]);
+  expect(await (await reader.request(path)).json()).toMatchObject({
+    access: "edit",
+  });
+  expect(await (await reader.request("skills/extra")).json()).toMatchObject({
+    access: "use",
+  });
+  await stackGrants([{ ...direct, level: "edit" }]);
+  for (const [target, level] of [
+    ["workspace", "use"],
+    ["Support", "edit"],
+    ["ravi.sharing@brackenmoor.example", "edit"],
+    ["Support", "use"],
+  ]) {
+    expect(
+      (await tool("share_skill", { name: "guide", with: target, level }))
+        .isError,
+    ).toBeFalsy();
+  }
+  expect(await (await creator.request(accessPath)).json()).toMatchObject({
+    grants: expect.arrayContaining([
+      {
+        kind: "team",
+        id: team,
+        level: "use",
+        name: "Support",
+        detail: "Team · 1 people",
+      },
+    ]),
+  });
+  expect(
+    (await (await creator.request(accessPath)).json()).grants,
+  ).toHaveLength(3);
+  await set([]);
+  await updateStack(["extra"]);
+  expect((await reader.request(path)).status).toBe(404);
+  expect(await (await reader.request("skills/extra")).json()).toMatchObject({
+    access: "edit",
+  });
+  const extra = "skills/extra";
+  await reader.request(extra, "PUT", {
+    description: "Changed",
+    instructions: "New",
+  });
+  expect(
+    await (await reader.request(extra + "/versions/1")).json(),
+  ).toMatchObject({
+    number: 1,
+    files: expect.arrayContaining([
+      { path: "notes/example", content: "Example" },
+    ]),
+  });
+  for (let i = 0; i < 2; i++)
+    expect(
+      await (
+        await reader.request(extra + "/restore", "POST", { version: 1 })
+      ).json(),
+    ).toMatchObject({
+      version: 3,
+      message: "Restore v1",
+      instructions: "Ready",
+      description: "Draft",
+      authorName: "Ravi Subramanian",
+    });
+  expect(
+    await (await reader.request(extra + "/versions")).json(),
+  ).toMatchObject([{ number: 3 }, { number: 2 }, { number: 1 }]);
+  const link = (enabled: boolean) =>
+    creator.request(extra + "/link", "PUT", { enabled });
+  expect(await (await creator.request(extra + "/access")).json()).toMatchObject(
+    { link: null },
+  );
+  const linked = (await (await link(true)).json()).token;
+  expect(Buffer.from(linked, "base64url")).toHaveLength(32);
+  expect(await (await link(true)).json()).toEqual({ token: linked });
+  expect(await (await creator.request(extra + "/access")).json()).toMatchObject(
+    { link: linked },
+  );
+  const publicPath = "/api/public/skills/" + linked;
+  const published = await (await app.request(publicPath)).json();
+  expect(Object.keys(published).sort()).toEqual([
+    "createdAt",
+    "description",
+    "files",
+    "instructions",
+    "name",
+    "version",
+  ]);
+  expect(published).toMatchObject({
+    name: "extra",
+    description: "Draft",
+    version: 3,
+    instructions: "Ready",
+  });
+  for (const response of [
+    await reader.request(extra + "/download"),
+    await app.request(publicPath + "/download"),
+  ]) {
+    expect(response.headers.get("Content-Disposition")).toContain(
+      '"extra.zip"',
+    );
+    const zip = unzipSync(new Uint8Array(await response.arrayBuffer()));
+    expect(Object.keys(zip).sort()).toEqual([
+      "extra/SKILL.md",
+      "extra/notes/example",
+    ]);
+    expect(strFromU8(zip["extra/notes/example"])).toBe("Example");
+  }
+  expect(await (await link(false)).json()).toEqual({ token: null });
+  for (const suffix of ["", "/download"])
+    expect((await app.request(publicPath + suffix)).status).toBe(404);
+  await stackGrants([]);
+  expect((await reader.request(extra)).status).toBe(404);
+  await stackGrants([
+    { ...group, level: "use" },
+    { ...direct, level: "use" },
+  ]);
+  await creator.request(extra, "DELETE");
+  expect(await (await creator.request(stackPath)).json()).toMatchObject({
+    skills: [],
+  });
+  await admin.request("skills/restricted", "DELETE");
   for (const [subject, detail] of [
     [direct, "ravi.sharing@brackenmoor.example"],
     [group, "Team · 1 people"],
@@ -880,6 +1101,12 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect(await (await creator.request(accessPath)).json()).toMatchObject({
     grants: [],
   });
+  expect(
+    await (await creator.request(stackPath + "/access")).json(),
+  ).toMatchObject({ grants: [] });
+  await updateStack(["guide"]);
+  expect((await admin.request(stackPath, "DELETE")).status).toBe(204);
+  expect((await creator.request(path)).status).toBe(200);
   expect(await (await reader.request("agents")).json()).toEqual([]);
   expect((await creator.request(path, "DELETE")).status).toBe(204);
   await creator.request("skills", "POST", draft);

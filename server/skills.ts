@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, desc, ne, sql } from "drizzle-orm";
+import { and, eq, desc, ne, sql, inArray } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
@@ -8,6 +8,10 @@ import {
   membership,
   workspace,
   skillGrant,
+  stackGrant,
+  stack,
+  stackSkill,
+  team,
   teamMember,
   skill,
   skillVersion as version,
@@ -26,7 +30,11 @@ export class SkillError extends Error {
   }
 }
 export type Access = { userId: string; workspaceId: string };
-async function access(db: Db, a: Access) {
+export async function access(
+  db: Db,
+  a: Access,
+  resource: typeof skill | typeof stack = skill,
+) {
   const [member] = await db
     .select()
     .from(membership)
@@ -37,16 +45,24 @@ async function access(db: Db, a: Access) {
       ),
     );
   if (!member) throw new SkillError(403, "Join a workspace first.");
-  const owner = sql<boolean>`${skill.createdBy} = ${a.userId}`;
-  const matches = sql`from ${skillGrant} where ${skillGrant.skillId} = ${skill.id} and
-  (${skillGrant.kind} = 'workspace' or (${skillGrant.kind}='user' and ${skillGrant.subjectId}=${a.userId}) or
-  (${skillGrant.kind}='team' and ${skillGrant.subjectId} in (select ${teamMember.teamId} from ${teamMember} where ${teamMember.userId}=${a.userId})))`;
+  const owner = sql<boolean>`${resource.createdBy} = ${a.userId}`;
+  const matching = (
+    g: typeof skillGrant | typeof stackGrant,
+  ) => sql`(${g.kind} = 'workspace' or (${g.kind}='user' and ${g.subjectId}=${a.userId}) or
+  (${g.kind}='team' and ${g.subjectId} in (select ${teamMember.teamId} from ${teamMember} where ${teamMember.userId}=${a.userId})))`;
+  const grants =
+    resource === stack
+      ? sql`select ${stackGrant.level} from ${stackGrant} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant)}`
+      : sql`select ${skillGrant.level} from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant)}
+    union all select ${stackGrant.level} from ${stackGrant} join ${stackSkill} on ${stackSkill.stackId}=${stackGrant.stackId} where ${stackSkill.skillId}=${skill.id} and ${matching(stackGrant)}
+    union all select 'edit' from ${stackSkill} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${stack.createdBy}=${a.userId}`;
+  const matches = sql`from (${grants}) as matched(level)`;
   const canDelete = sql<boolean>`(${owner} or ${member.role === "admin"})`;
   const level = sql<
     "edit" | "use"
-  >`case when ${canDelete} or exists(select 1 ${matches} and ${skillGrant.level}='edit') then 'edit' else 'use' end`;
+  >`case when ${canDelete} or exists(select 1 ${matches} where matched.level='edit') then 'edit' else 'use' end`;
   const scope = and(
-    eq(skill.workspaceId, a.workspaceId),
+    eq(resource.workspaceId, a.workspaceId),
     sql`(${canDelete} or exists(select 1 ${matches}))`,
   )!;
   return {
@@ -72,13 +88,22 @@ export async function lockWorkspace(db: Db, id: string) {
     .where(eq(workspace.id, id))
     .for("update");
 }
-export async function skillPermission(db: Db, a: Access, name: string) {
-  const p = await access(db, a);
+export async function skillPermission(
+  db: Db,
+  a: Access,
+  name: string,
+  resource: typeof skill | typeof stack = skill,
+) {
+  const p = await access(db, a, resource);
   const [row] = await db
-    .select({ id: skill.id, level: p.fields.access, canDelete: p.canDelete })
-    .from(skill)
-    .where(and(p.scope, eq(skill.name, name)));
-  if (!row) throw new SkillError(404, "Skill not found.");
+    .select({ id: resource.id, level: p.fields.access, canDelete: p.canDelete })
+    .from(resource)
+    .where(and(p.scope, eq(resource.name, name)));
+  if (!row)
+    throw new SkillError(
+      404,
+      resource === stack ? "Stack not found." : "Skill not found.",
+    );
   return { ...row, canChangeAccess: row.level === "edit" };
 }
 export function requireEdit(level: "edit" | "use") {
@@ -163,16 +188,19 @@ async function detail(db: Db, p: Policy, name: string) {
     .orderBy(skill.name, desc(version.number));
   if (!row) throw new SkillError(404, "Skill not found.");
   const { id, createdAt, ...rest } = row;
-  const files = await db
+  const files = await versionFiles(db, id);
+  const instructions = files
+    .find((f) => f.path === "SKILL.md")!
+    .content.replace(header, "");
+  return { ...rest, instructions, createdAt: createdAt.toISOString(), files };
+}
+async function versionFiles(db: Db, id: string) {
+  return db
     .select({ path: entry.path, content: blob.content })
     .from(entry)
     .innerJoin(blob, eq(blob.hash, entry.blobHash))
     .where(eq(entry.versionId, id))
     .orderBy(entry.path);
-  const instructions = files
-    .find((f) => f.path === "SKILL.md")!
-    .content.replace(header, "");
-  return { ...rest, instructions, createdAt: createdAt.toISOString(), files };
 }
 export async function readSkill(db: Db, a: Access, name: string) {
   return db.transaction(async (tx) => detail(tx, await access(tx, a), name), {
@@ -186,26 +214,35 @@ export async function listSkills(
   mine: boolean,
   shared = false,
 ) {
-  return db.transaction(
-    async (tx) => {
-      const p = await access(tx, a);
-      const rows = await latest(tx, p)
-        .where(
-          and(
-            p.scope,
-            shared ? and(ne(skill.createdBy, a.userId), p.granted) : undefined,
-            mine ? eq(skill.createdBy, a.userId) : undefined,
-          ),
-        )
-        .orderBy(skill.name, desc(version.number));
-      return rows.map((row) =>
-        api.summary.parse({ ...row, createdAt: row.createdAt.toISOString() }),
-      );
-    },
-    { isolationLevel: "repeatable read", accessMode: "read only" },
+  return db.transaction((tx) => skillSummaries(tx, a, mine, shared), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
+}
+export async function skillSummaries(
+  db: Db,
+  a: Access,
+  mine: boolean,
+  shared: boolean,
+  names?: string[],
+) {
+  const p = await access(db, a);
+  const rows = await latest(db, p)
+    .where(
+      and(
+        p.scope,
+        names ? inArray(skill.name, names) : undefined,
+        shared ? and(ne(skill.createdBy, a.userId), p.granted) : undefined,
+        mine ? eq(skill.createdBy, a.userId) : undefined,
+      ),
+    )
+    .orderBy(skill.name, desc(version.number));
+  return rows.map((row) =>
+    api.summary.parse({ ...row, createdAt: row.createdAt.toISOString() }),
   );
 }
 type Save =
+  | { kind: "restore"; version: number }
   | { kind: "agent"; input: z.infer<typeof api.agentSave> }
   | { kind: "create"; input: z.infer<typeof api.createSkill> }
   | { kind: "update"; input: z.infer<typeof api.updateSkill> }
@@ -266,6 +303,9 @@ export async function saveSkill(
           ...added,
         ];
         message = input.message?.trim() || "Update SKILL.md";
+      } else if (change.kind === "restore") {
+        files = (await historyVersion(tx, skillId, change.version)).files;
+        message = "Restore v" + change.version;
       } else if (change.kind === "files") {
         files = change.files;
         message = change.message.trim();
@@ -307,5 +347,112 @@ export async function saveSkill(
       })),
     );
     return detail(tx, policy, name);
+  });
+}
+
+const historyFields = {
+  number: version.number,
+  message: version.message,
+  authorName: user.name,
+  authorAgent: version.authorAgent,
+  createdAt: version.createdAt,
+};
+function versions(db: Db) {
+  return db
+    .select(historyFields)
+    .from(version)
+    .innerJoin(user, eq(user.id, version.authorUserId));
+}
+export async function history(db: Db, a: Access, name: string) {
+  return db.transaction(
+    async (tx) => {
+      const { id } = await skillPermission(tx, a, name);
+      return versions(tx)
+        .where(eq(version.skillId, id))
+        .orderBy(desc(version.number));
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+export async function historyVersion(db: Db, skillId: string, number: number) {
+  const [row] = await db
+    .select({ ...historyFields, id: version.id })
+    .from(version)
+    .innerJoin(user, eq(user.id, version.authorUserId))
+    .where(and(eq(version.skillId, skillId), eq(version.number, number)));
+  if (!row) throw new SkillError(404, "Version not found.");
+  const { id, ...fields } = row;
+  return { ...fields, files: await versionFiles(db, id) };
+}
+export async function publicSkill(db: Db, token: string) {
+  return db.transaction(
+    async (tx) => {
+      const [row] = await tx
+        .select({
+          name: skill.name,
+          description: skill.description,
+          version: version.number,
+          createdAt: version.createdAt,
+          id: version.id,
+        })
+        .from(skill)
+        .innerJoin(version, eq(version.skillId, skill.id))
+        .where(eq(skill.link, token))
+        .orderBy(desc(version.number))
+        .limit(1);
+      if (!row) throw new SkillError(404, "Skill not found.");
+      const { id, ...fields } = row;
+      const files = await versionFiles(tx, id);
+      return {
+        ...fields,
+        instructions: files
+          .find((f) => f.path === "SKILL.md")!
+          .content.replace(header, ""),
+        files,
+      };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+export async function shareSkill(
+  db: Db,
+  a: Access,
+  name: string,
+  target: string,
+  level: "use" | "edit",
+) {
+  return db.transaction(async (tx) => {
+    await lockWorkspace(tx, a.workspaceId);
+    const permission = await skillPermission(tx, a, name);
+    requireEdit(permission.level);
+    let subjectId = a.workspaceId;
+    let kind: "workspace" | "team" | "user" = "workspace";
+    if (target !== "workspace") {
+      const [person] = await tx
+        .select({ id: user.id })
+        .from(user)
+        .innerJoin(membership, eq(user.id, membership.userId))
+        .where(
+          and(
+            eq(membership.workspaceId, a.workspaceId),
+            eq(user.email, target),
+          ),
+        );
+      const [group] = await tx
+        .select({ id: team.id })
+        .from(team)
+        .where(and(eq(team.workspaceId, a.workspaceId), eq(team.name, target)));
+      const subject = person ?? group;
+      if (!subject) throw new SkillError(404, "Member or team not found.");
+      subjectId = subject.id;
+      kind = person ? "user" : "team";
+    }
+    await tx
+      .insert(skillGrant)
+      .values({ skillId: permission.id, kind, subjectId, level })
+      .onConflictDoUpdate({
+        target: [skillGrant.skillId, skillGrant.kind, skillGrant.subjectId],
+        set: { level },
+      });
   });
 }
