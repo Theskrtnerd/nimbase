@@ -20,7 +20,11 @@ export async function request<T>(
     );
   return schema.parse(value);
 }
-export function useResource<T>(path: string, schema: z.ZodType<T>) {
+export function useResource<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  revision = 0,
+) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -35,7 +39,7 @@ export function useResource<T>(path: string, schema: z.ZodType<T>) {
     return () => {
       active = false;
     };
-  }, [path, schema]);
+  }, [path, schema, revision]);
   return { data, setData, error };
 }
 export function ago(date: string) {

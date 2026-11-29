@@ -1,0 +1,91 @@
+import { useState } from "react";
+import { AgentLogo } from "./agent-logos";
+import { Button } from "./ui/button";
+import { ChoiceCard } from "./ui/choice-card";
+import { CommandBlock } from "./ui/command-block";
+import { Dialog, DialogContent, DialogFooter } from "./ui/dialog";
+
+const options = [
+  ["Claude Code", "From your terminal"],
+  ["Claude", "Web, desktop and mobile"],
+  ["ChatGPT", "In your browser"],
+  ["Codex", "CLI and desktop"],
+  ["Cursor", "One click"],
+  ["Other agent", "Any MCP client"],
+].map(([title, description]) => ({
+  title,
+  description,
+  icon: <AgentLogo name={title} />,
+}));
+
+export function ConnectDialog({ onClose }: { onClose: () => void }) {
+  const [agent, setAgent] = useState("Claude Code");
+  const address = window.location.origin + "/mcp";
+  const commands: Record<string, string> = {
+    "Claude Code": "claude mcp add --transport http nimbase " + address,
+    Codex: "codex mcp add nimbase --url " + address,
+  };
+  const guidance = {
+    "Claude Code": (
+      <>
+        Then run <code className="font-mono">/mcp</code> in Claude Code and sign
+        in.
+      </>
+    ),
+    Claude:
+      "In Claude, open Customize, then Connectors, then Add custom connector.",
+    ChatGPT: "In ChatGPT, open Plugins, then Add custom MCP server.",
+    Codex: (
+      <>
+        Then run <code className="font-mono">codex mcp login nimbase</code>.
+      </>
+    ),
+    "Other agent": "Add this address as a remote MCP server.",
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent title="Connect an agent" size="wide">
+        <ChoiceCard
+          aria-label="Agent"
+          className="grid-cols-2 [&_button>svg]:size-4.5"
+          options={options}
+          value={agent}
+          onValueChange={setAgent}
+        />
+        {agent === "Cursor" ? (
+          <Button
+            className="self-start"
+            onClick={() =>
+              window.open(
+                "cursor://anysphere.cursor-deeplink/mcp/install?name=nimbase&config=" +
+                  encodeURIComponent(btoa(JSON.stringify({ url: address }))),
+                "_self",
+              )
+            }
+          >
+            Add to Cursor
+          </Button>
+        ) : (
+          <>
+            <CommandBlock
+              key={agent}
+              command={commands[agent] ?? address}
+              prompt={Boolean(commands[agent])}
+            />
+            <p className="text-label text-ink-soft">
+              {guidance[agent as keyof typeof guidance]}
+            </p>
+          </>
+        )}
+        <DialogFooter className="justify-end">
+          <Button onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -17,7 +17,7 @@ import {
   SidebarFooter,
 } from "../components/ui/sidebar";
 import { IconButton } from "../components/ui/icon-button";
-import { ClaudeLogo, CursorLogo, OpenAILogo } from "./agent-logos";
+import { ClaudeLogo, CursorLogo, OpenAILogo } from "../components/agent-logos";
 export function PreviewShell({
   title,
   action,

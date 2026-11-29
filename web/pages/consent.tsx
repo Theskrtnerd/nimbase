@@ -37,6 +37,7 @@ export function Consent() {
   return (
     <main className="grid min-h-dvh place-items-center">
       <Card className="grid w-80 gap-4 p-6">
+        <img alt="Nimbase" src="/mark.svg" className="size-6" />
         {data && (
           <>
             <h1 className="text-title font-semibold">Connect {data.name}</h1>
@@ -44,7 +45,9 @@ export function Consent() {
               {data.name} will be able to read and change your skills in{" "}
               {workspace?.name}.
             </p>
-            <p>Return to {data.host}</p>
+            <p className="text-caption text-ink-faint">
+              Returns to {data.host}
+            </p>
             <Button
               variant="primary"
               disabled={busy}

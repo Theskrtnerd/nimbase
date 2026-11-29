@@ -5,9 +5,10 @@ import { Button } from "./button";
 
 export function CommandBlock({
   command,
+  prompt = true,
   className,
   ...props
-}: ComponentProps<"div"> & { command: string }) {
+}: ComponentProps<"div"> & { command: string; prompt?: boolean }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -26,7 +27,7 @@ export function CommandBlock({
       )}
       {...props}
     >
-      <span className="text-prompt">$</span>
+      {prompt && <span className="text-prompt">$</span>}
       <code className="flex-1 truncate">{command}</code>
       <Button
         variant="bare"

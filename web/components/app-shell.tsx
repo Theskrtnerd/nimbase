@@ -1,3 +1,7 @@
+import { agents } from "../../shared/skills";
+import { ago, useResource } from "../lib/api";
+import { ConnectDialog } from "./connect-dialog";
+import { AgentLogo } from "./agent-logos";
 import { Account } from "../session";
 import { Menu, MenuTrigger, MenuItem, MenuContent } from "./ui/menu";
 import { SidebarFooter } from "./ui/sidebar";
@@ -15,6 +19,7 @@ import {
 import {
   Sidebar,
   SidebarGroup,
+  SidebarAdd,
   SidebarHeader,
   SidebarItem,
 } from "./ui/sidebar";
@@ -34,6 +39,9 @@ export const workspace = [
 export function AppShell() {
   const account = useContext(Account)!;
   const [open, setOpen] = useState(true);
+  const [connecting, setConnecting] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const { data } = useResource("agents", agents, revision);
   const { pathname } = useLocation();
   const toggle = (
     <IconButton
@@ -62,6 +70,20 @@ export function AppShell() {
           <nav>
             <SidebarGroup>{links(views)}</SidebarGroup>
             <SidebarGroup caption="Workspace">{links(workspace)}</SidebarGroup>
+            <SidebarGroup caption="Agents">
+              {data?.map(({ name, lastUsedAt }) => (
+                <SidebarItem
+                  key={name}
+                  icon={<AgentLogo name={name} />}
+                  meta={ago(lastUsedAt)}
+                >
+                  {name}
+                </SidebarItem>
+              ))}
+              <SidebarAdd onClick={() => setConnecting(true)}>
+                Connect an agent
+              </SidebarAdd>
+            </SidebarGroup>
           </nav>
           <SidebarFooter>
             <Menu>
@@ -85,6 +107,14 @@ export function AppShell() {
             </Menu>
           </SidebarFooter>
         </Sidebar>
+      )}
+      {connecting && (
+        <ConnectDialog
+          onClose={() => {
+            setConnecting(false);
+            setRevision((value) => value + 1);
+          }}
+        />
       )}
       <main className="relative min-w-0 flex-1 overflow-auto">
         {!open && <div className="absolute top-2 left-2">{toggle}</div>}

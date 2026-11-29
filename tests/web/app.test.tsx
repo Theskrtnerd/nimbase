@@ -70,6 +70,10 @@ const detail = {
 };
 function serve(login: unknown, rows: unknown[] = []) {
   const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === "/api/agents")
+      return Response.json([
+        { name: "Claude Code", lastUsedAt: new Date().toISOString() },
+      ]);
     if (path === "/api/session") return Response.json(login);
     if (path === "/api/workspaces") return Response.json(workspace);
     if (path === "/api/skills" && options.method === "GET")
@@ -159,7 +163,47 @@ test("consent identifies the client, workspace and return host", async () => {
       "Claude Code will be able to read and change your skills in Brackenmoor.",
     ),
   ).toBeTruthy();
-  expect(screen.getByText("Return to localhost:9911")).toBeTruthy();
+  expect(screen.getByText("Returns to localhost:9911")).toBeTruthy();
   for (const name of ["Allow", "Cancel"])
     expect(screen.getByRole("button", { name })).toBeTruthy();
+});
+
+test("connects each agent from the sidebar using the current origin", async () => {
+  const fetch = serve(session);
+  const user = await open();
+  expect(await screen.findByText("Claude Code")).toBeTruthy();
+  expect(screen.getByText("Just now")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Connect an agent" }));
+  const address = location.origin + "/mcp";
+  expect(
+    screen.getByText("claude mcp add --transport http nimbase " + address),
+  ).toBeTruthy();
+  for (const name of ["Claude *Web", "ChatGPT", "Codex", "Other agent"]) {
+    await user.click(
+      screen.getByRole("radio", { name: new RegExp("^" + name) }),
+    );
+    const value =
+      name === "Codex" ? "codex mcp add nimbase --url " + address : address;
+    expect(screen.getByText(value)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await navigator.clipboard.readText()).toBe(value);
+  }
+  await user.click(screen.getByRole("radio", { name: /^Cursor/ }));
+  expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+  const launch = vi.spyOn(window, "open").mockReturnValue(null);
+  await user.click(screen.getByRole("button", { name: "Add to Cursor" }));
+  const link = new URL(String(launch.mock.calls[0][0]));
+  expect(link.protocol + "//" + link.host + link.pathname).toBe(
+    "cursor://anysphere.cursor-deeplink/mcp/install",
+  );
+  expect(link.searchParams.get("name")).toBe("nimbase");
+  expect(JSON.parse(atob(link.searchParams.get("config")!))).toEqual({
+    url: address,
+  });
+  launch.mockRestore();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    fetch.mock.calls.filter(([path]) => path === "/api/agents"),
+  ).toHaveLength(2);
 });

@@ -34,7 +34,13 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
           (data && (
             <Card>
               {data.length ? (
-                <Table>
+                <Table className="table-fixed">
+                  <colgroup>
+                    <col className="w-56" />
+                    <col />
+                    <col className="w-20" />
+                    <col className="w-56" />
+                  </colgroup>
                   <thead>
                     <TableHeaderRow>
                       {["Name", "Description", "Version", "Last change"].map(
@@ -50,7 +56,7 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
                         key={row.name}
                         className="hover:bg-sub relative"
                       >
-                        <TableCell className="font-mono">
+                        <TableCell className="truncate font-mono">
                           <Link
                             className="after:absolute after:inset-0"
                             to={"/skills/" + row.name}
@@ -58,11 +64,13 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
                             {row.name}
                           </Link>
                         </TableCell>
-                        <TableCell>{row.description}</TableCell>
+                        <TableCell className="truncate">
+                          {row.description}
+                        </TableCell>
                         <TableCell className="font-mono">
                           v{row.version}
                         </TableCell>
-                        <TableCell className="text-label text-ink-faint">
+                        <TableCell className="text-label text-ink-faint truncate">
                           {ago(row.createdAt)} ·{" "}
                           {row.authorAgent
                             ? `${row.authorName.trim().split(/\s+/)[0]}'s agent`

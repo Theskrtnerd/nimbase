@@ -7,6 +7,8 @@ import { createApp } from "../server/app.js";
 import { createAuth } from "../server/auth.js";
 import { connect, migrate } from "../server/db/client.js";
 import {
+  agentConnection,
+  oauthClient,
   agentFeedback,
   oauthAccessToken,
   oauthRefreshToken,
@@ -458,4 +460,25 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
       })
     ).status,
   ).toBe(401);
+});
+
+test("lists each agent once by most recent use", async () => {
+  const owner = await person("Callum Fraser", "sidebar@brackenmoor.example");
+  const names = ["Claude Code", "ChatGPT", "Claude Code"];
+  for (const [index, name] of names.entries()) {
+    const clientId = "sidebar-" + index;
+    await db.client
+      .insert(oauthClient)
+      .values({ id: clientId, clientId, redirectUris: [] });
+    await db.client.insert(agentConnection).values({
+      userId: owner.userId,
+      clientId,
+      name,
+      lastUsedAt: new Date(Date.UTC(2026, 0, index + 1)),
+    });
+  }
+  expect(await (await owner.request("agents")).json()).toEqual([
+    { name: "Claude Code", lastUsedAt: "2026-01-03T00:00:00.000Z" },
+    { name: "ChatGPT", lastUsedAt: "2026-01-02T00:00:00.000Z" },
+  ]);
 });

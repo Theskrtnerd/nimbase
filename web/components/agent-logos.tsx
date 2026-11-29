@@ -1,3 +1,12 @@
+import { Puzzle } from "lucide-react";
+
+export function AgentLogo({ name }: { name: string }) {
+  if (/^claude/i.test(name)) return <ClaudeLogo />;
+  if (/^(chatgpt|codex|openai)/i.test(name)) return <OpenAILogo />;
+  if (/^cursor/i.test(name)) return <CursorLogo />;
+  return <Puzzle />;
+}
+
 export function ClaudeLogo({ className }: { className?: string }) {
   return (
     <svg
