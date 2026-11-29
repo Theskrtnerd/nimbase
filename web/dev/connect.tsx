@@ -1,9 +1,10 @@
-import { MessageSquare, Puzzle, SquareTerminal } from "lucide-react";
+import { Puzzle } from "lucide-react";
 import { useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { ChoiceCard } from "../components/ui/choice-card";
 import { CommandBlock } from "../components/ui/command-block";
 import { Dialog, DialogContent, DialogFooter } from "../components/ui/dialog";
+import { ClaudeLogo, CursorLogo, OpenAILogo } from "./agent-logos";
 import Skills from "./skills";
 
 const command =
@@ -13,16 +14,16 @@ const options = [
   {
     title: "Claude Code",
     description: "From your terminal",
-    icon: <SquareTerminal />,
+    icon: <ClaudeLogo />,
   },
   {
     title: "Claude",
     description: "Web, desktop and mobile",
-    icon: <MessageSquare />,
+    icon: <ClaudeLogo />,
   },
-  { title: "ChatGPT", description: "In your browser", icon: <MessageSquare /> },
-  { title: "Codex", description: "CLI and desktop", icon: <SquareTerminal /> },
-  { title: "Cursor", description: "One click", icon: <SquareTerminal /> },
+  { title: "ChatGPT", description: "In your browser", icon: <OpenAILogo /> },
+  { title: "Codex", description: "CLI and desktop", icon: <OpenAILogo /> },
+  { title: "Cursor", description: "One click", icon: <CursorLogo /> },
   { title: "Other agent", description: "Any MCP client", icon: <Puzzle /> },
 ];
 
@@ -45,7 +46,7 @@ export default function Connect() {
         >
           <ChoiceCard
             aria-label="Agent"
-            className="grid-cols-2"
+            className="grid-cols-2 [&_button>svg]:size-4.5"
             options={options}
             defaultValue="Claude Code"
           />

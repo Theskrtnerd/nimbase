@@ -6,7 +6,6 @@ import {
   Layers,
   PanelLeft,
   Search,
-  SquareTerminal,
 } from "lucide-react";
 import { views, workspace } from "../components/app-shell";
 import {
@@ -18,6 +17,7 @@ import {
   SidebarFooter,
 } from "../components/ui/sidebar";
 import { IconButton } from "../components/ui/icon-button";
+import { ClaudeLogo, CursorLogo, OpenAILogo } from "./agent-logos";
 export function PreviewShell({
   title,
   action,
@@ -84,12 +84,14 @@ export function PreviewShell({
           </SidebarGroup>
           <SidebarGroup caption="Workspace">{links(workspace)}</SidebarGroup>
           <SidebarGroup caption="Agents">
-            {[
-              ["Claude Code", "2h ago"],
-              ["ChatGPT", "Yesterday"],
-              ["Cursor", "6d ago"],
-            ].map(([name, time]) => (
-              <SidebarItem key={name} icon={<SquareTerminal />} meta={time}>
+            {(
+              [
+                ["Claude Code", "2h ago", ClaudeLogo],
+                ["ChatGPT", "Yesterday", OpenAILogo],
+                ["Cursor", "6d ago", CursorLogo],
+              ] as const
+            ).map(([name, time, Logo]) => (
+              <SidebarItem key={name} icon={<Logo />} meta={time}>
                 {name}
               </SidebarItem>
             ))}

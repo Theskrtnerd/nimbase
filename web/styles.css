@@ -72,6 +72,7 @@
   --radius-*: initial;
   --shadow-*: initial;
   --font-weight-*: initial;
+  --color-claude: #d97757;
   --color-paper: var(--paper);
   --color-sidebar: var(--sidebar);
   --color-surface: var(--surface);
