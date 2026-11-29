@@ -3,11 +3,16 @@ import { Slot } from "radix-ui";
 import { cn } from "../../lib/cn";
 import { ChevronDown, Plus } from "lucide-react";
 import { useId, useState } from "react";
-export function Sidebar({ className, ...props }: ComponentProps<"aside">) {
+export function Sidebar({
+  collapsed,
+  className,
+  ...props
+}: ComponentProps<"aside"> & { collapsed?: boolean }) {
   return (
     <aside
       className={cn(
-        "w-sidebar border-line-soft bg-sidebar flex h-full shrink-0",
+        collapsed ? "w-14 items-center" : "w-sidebar",
+        "border-line-soft bg-sidebar flex h-full shrink-0",
         "flex-col border-r px-2 pt-2.5 pb-2",
         className,
       )}
@@ -95,7 +100,9 @@ export function SidebarItem({
       ) : (
         <span className="min-w-0 flex-1 truncate">{children}</span>
       )}
-      <span className="text-caption text-ink-faint ml-auto">{meta}</span>
+      {meta && (
+        <span className="text-caption text-ink-faint ml-auto">{meta}</span>
+      )}
     </Component>
   );
 }

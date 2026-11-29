@@ -1,3 +1,4 @@
+import { StackPage } from "./pages/stack";
 import { PageHeader } from "./components/page-header";
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router";
@@ -10,6 +11,9 @@ import { JoinGate, SessionGate } from "./session";
 import { People } from "./pages/people";
 import { Settings } from "./pages/settings";
 const Skill = lazy(() => import("./pages/skill"));
+const PublicSkill = lazy(async () => ({
+  default: (await import("./pages/skill")).PublicSkill,
+}));
 const Components = import.meta.env.DEV
   ? lazy(() => import("./dev/components"))
   : null;
@@ -55,6 +59,14 @@ export function App() {
           }
         />
       )}
+      <Route
+        path="/s/:token"
+        element={
+          <Suspense>
+            <PublicSkill />
+          </Suspense>
+        }
+      />
       <Route path="/join/:token" element={<JoinGate />} />
       <Route element={<SessionGate />}>
         <Route path="/consent" element={<Consent />} />
@@ -63,13 +75,14 @@ export function App() {
           <Route path="/" element={<AllSkills />} />
           <Route path="/created" element={<AllSkills key="created" mine />} />
           <Route
-            path="/skills/:name"
+            path="/skills/:name/history?"
             element={
               <Suspense>
                 <Skill />
               </Suspense>
             }
           />
+          <Route path="/stacks/:name" element={<StackPage />} />
           <Route path="*" element={<PageHeader>Page not found</PageHeader>} />
           <Route path="/shared" element={<AllSkills key="shared" shared />} />
           <Route path="/people" element={<People />} />

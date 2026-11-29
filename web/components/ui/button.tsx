@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
+import { Slot } from "radix-ui";
 import { cn } from "../../lib/cn";
 import { cva, type VariantProps } from "class-variance-authority";
 
@@ -21,21 +22,23 @@ const styles = cva(
   },
 );
 export function Button({
+  asChild,
   variant,
   icon,
   children,
   className,
   ...props
 }: ComponentProps<"button"> &
-  VariantProps<typeof styles> & { icon?: ReactNode }) {
+  VariantProps<typeof styles> & { icon?: ReactNode; asChild?: boolean }) {
+  const Component = asChild ? Slot.Root : "button";
   return (
-    <button
-      type="button"
+    <Component
+      type={asChild ? undefined : "button"}
       className={cn(styles({ variant }), className)}
       {...props}
     >
       {icon}
-      {children}
-    </button>
+      <Slot.Slottable>{children}</Slot.Slottable>
+    </Component>
   );
 }

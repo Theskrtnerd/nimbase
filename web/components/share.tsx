@@ -23,16 +23,21 @@ export function grantName(g: Grant) {
   return g.kind === "workspace" ? "Everyone at " + g.name : g.name;
 }
 export function Share({
+  resource = "skills",
+  onAccessLost,
   name,
   access,
   update,
   close,
 }: {
+  resource?: "skills" | "stacks";
+  onAccessLost?: () => void;
   name: string;
   access: Access;
   update: (a: Access) => void;
   close: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
   const navigate = useNavigate();
   const workspace = useContext(Account)!.session.workspace!;
   const members = useResource("people", people);
@@ -75,7 +80,7 @@ export function Share({
   function save(grants: Grant[]) {
     return action.run(async () => {
       const next = await request(
-        "skills/" + name + "/access",
+        resource + "/" + name + "/access",
         skillAccess.nullable(),
         "PUT",
         {
@@ -83,6 +88,7 @@ export function Share({
         },
       );
       if (!next) {
+        onAccessLost?.();
         navigate("/");
         return;
       }
@@ -164,12 +170,64 @@ export function Share({
             />
           ))}
         </div>
+        {resource === "skills" && (
+          <div className="border-line-soft border-t pt-2">
+            <ListRow
+              title="Anyone with the link"
+              trailing={
+                <Menu>
+                  <MenuTrigger disabled={action.busy}>
+                    {access.link ? "Can view" : "Off"}
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {[false, true].map((enabled) => (
+                      <MenuCheckboxItem
+                        key={String(enabled)}
+                        checked={Boolean(access.link) === enabled}
+                        onSelect={() =>
+                          action.run(async () => {
+                            const { token } = await request(
+                              "skills/" + name + "/link",
+                              z.object({ token: z.string().nullable() }),
+                              "PUT",
+                              { enabled },
+                            );
+                            setCopied(false);
+                            update({ ...access, link: token });
+                          })
+                        }
+                      >
+                        {enabled ? "Can view" : "Off"}
+                      </MenuCheckboxItem>
+                    ))}
+                  </MenuContent>
+                </Menu>
+              }
+            />
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-danger">
             {error}
           </p>
         )}
         <DialogFooter className="justify-end">
+          {resource === "skills" && access.link && (
+            <Button
+              className="mr-auto"
+              onClick={() =>
+                action.run(async () => {
+                  await navigator.clipboard.writeText(
+                    location.origin + "/s/" + access.link,
+                  );
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1600);
+                })
+              }
+            >
+              {copied ? "Copied" : "Copy link"}
+            </Button>
+          )}
           <Button disabled={action.busy} onClick={close}>
             Done
           </Button>

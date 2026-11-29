@@ -145,6 +145,7 @@ test("creates a team with members and edits its name and membership", async () =
       body: JSON.stringify({ name: "Design", memberIds: ["a"] }),
     }),
   );
+  expect(screen.getByRole("columnheader", { name: "Members" })).toBeTruthy();
   await user.click(await button("Design"));
   await user.clear(screen.getByLabelText("Name"));
   await user.type(screen.getByLabelText("Name"), "Studio");
@@ -250,7 +251,7 @@ test("shares with each subject, changes a level and removes access", async () =>
   expect(screen.getByText("Everyone at Vale")).toBeTruthy();
 });
 test.each(["use", "edit"])("skill actions for %s access", async (level) => {
-  open("/skills/review", {
+  const { user } = open("/skills/review", {
     "skills/review/access": {
       ...permission,
       level,
@@ -265,7 +266,16 @@ test.each(["use", "edit"])("skill actions for %s access", async (level) => {
   expect(!!screen.queryByRole("button", { name: "Share" })).toBe(
     level === "edit",
   );
-  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  await user.click(await button("More"));
+  expect(
+    (await screen.findByRole("menuitem", { name: "Download" })).getAttribute(
+      "href",
+    ),
+  ).toBe("/api/skills/review/download");
+  expect(
+    screen.getByRole("menuitem", { name: "Download" }).hasAttribute("download"),
+  ).toBe(true);
+  expect(screen.queryByText("Delete skill")).toBeNull();
 });
 test("confirms before deleting a skill", async () => {
   const { user, fetch } = open("/skills/review", {
@@ -311,4 +321,172 @@ test("empty shared list", async () => {
   expect(
     await screen.findByText("Nothing has been shared with you yet."),
   ).toBeTruthy();
+});
+test("compares versions, undoes the live version and restores a selection", async () => {
+  const first = {
+    ...detail,
+    number: 1,
+    files: [{ path: "guide.md", content: "Keep\nBefore\n" }],
+  };
+  const second = {
+    ...first,
+    number: 2,
+    message: "Revise",
+    authorAgent: "agent",
+    files: [{ path: "guide.md", content: "Keep\nAfter\n" }],
+  };
+  const path = "skills/review/versions";
+  const { user, routes, fetch } = open("/skills/review", {
+    [path]: [second, first],
+    [path + "/1"]: first,
+    [path + "/2"]: second,
+    "POST skills/review/restore": detail,
+  });
+  await user.click(await screen.findByRole("tab", { name: "History" }));
+  expect(await screen.findByText("1 line changed")).toBeTruthy();
+  expect(screen.getByText("Live")).toBeTruthy();
+  expect(screen.getByText(/Fern's agent/)).toBeTruthy();
+  expect(screen.getByText("Before").textContent).toBe("−Before");
+  expect(screen.getByText("After").textContent).toBe("+After");
+  const third = { ...first, number: 3, message: "Restore v1" };
+  routes[path] = [third, second, first];
+  routes[path + "/3"] = third;
+  await user.click(await button("Undo"));
+  await screen.findByText("v3 compared with v2");
+  await user.click(await button("v1 · Create"));
+  expect(await screen.findByText("2 lines added")).toBeTruthy();
+  await user.click(await button("Restore"));
+  await screen.findByText("v3 compared with v2");
+  expect(
+    fetch.mock.calls.filter(
+      ([url, opts]) =>
+        url.endsWith("/restore") &&
+        opts.body === JSON.stringify({ version: 1 }),
+    ),
+  ).toHaveLength(2);
+});
+test("enables, copies and disables the public link", async () => {
+  const { user, routes } = open("/skills/review", {
+    "PUT skills/review/link": { token: "sample" },
+  });
+  await user.click(await button("Share"));
+  await user.click(await button("Off"));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "Can view" }),
+  );
+  await user.click(await button("Copy link"));
+  await button("Copied");
+  expect(await navigator.clipboard.readText()).toBe(
+    location.origin + "/s/sample",
+  );
+  routes["PUT skills/review/link"] = { token: null };
+  await user.click(await button("Can view"));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "Off" }),
+  );
+  await button("Off");
+  expect(screen.queryByText("Copy link")).toBeNull();
+});
+test("opens public files and the public download without a session", async () => {
+  const { user, fetch } = open("/s/sample", {
+    "public/skills/sample": {
+      ...detail,
+      files: [
+        { path: "SKILL.md", content: "Review" },
+        { path: "example.txt", content: "Example file" },
+      ],
+    },
+  });
+  await user.click(await button("example.txt"));
+  expect(screen.getByText("Example file")).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Download" }).getAttribute("href"),
+  ).toBe("/api/public/skills/sample/download");
+  expect(
+    screen.getByRole("link", { name: "Download" }).hasAttribute("download"),
+  ).toBe(true);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/public/skills/sample",
+  ]);
+});
+test("shows an expired public link", async () => {
+  open("/s/expired", {
+    "public/skills/expired": Response.json({}, { status: 404 }),
+  });
+  expect(await screen.findByText("This link is no longer valid.")).toBeTruthy();
+});
+const bundle = {
+  name: "bundle",
+  description: "Group of skills",
+  level: "edit",
+  skills: [],
+  canDelete: true,
+};
+test("creates a stack, adds skills, shares it and deletes it", async () => {
+  const { user, fetch, routes } = open("/", {
+    stacks: [],
+    "POST stacks": bundle,
+    "stacks/bundle": bundle,
+    "stacks/bundle/access": permission,
+    skills: [{ ...detail, access: "edit" }],
+    "PUT stacks/bundle": { ...bundle, skills: [detail] },
+    "DELETE stacks/bundle": {},
+  });
+  await user.click(await button("New stack"));
+  await user.type(screen.getByLabelText("Name"), "bundle");
+  await user.type(screen.getByLabelText("Description"), bundle.description);
+  routes.stacks = [bundle];
+  await user.click(await button("Create"));
+  await screen.findByText("No skills in this stack yet.");
+  expect(
+    screen.getByRole("link", { name: "bundle", current: "page" }),
+  ).toBeTruthy();
+  await user.click(await button("Add skills"));
+  await user.click(await screen.findByLabelText("review"));
+  await user.click(await button("Save"));
+  await screen.findByRole("row", { name: /review/ });
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/stacks/bundle",
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ skills: ["review"] }),
+    }),
+  );
+  await user.click(await button("Share"));
+  await screen.findByRole("dialog", { name: "Share bundle" });
+  expect(screen.queryByText("Anyone with the link")).toBeNull();
+  await user.click(await button("Done"));
+  await user.click(await button("More"));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Delete stack" }),
+  );
+  await screen.findByText("This removes the stack. Its skills stay.");
+  routes.stacks = [];
+  await user.click(await button("Delete"));
+  await screen.findByRole("heading", { name: "All skills" });
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/stacks/bundle",
+    expect.objectContaining({ method: "DELETE" }),
+  );
+});
+test("opens a use-only stack from the sidebar", async () => {
+  const { user } = open("/", {
+    stacks: [bundle],
+    "stacks/bundle": {
+      ...bundle,
+      level: "use",
+      canDelete: false,
+      skills: [detail],
+    },
+    "stacks/bundle/access": {
+      ...permission,
+      level: "use",
+      canDelete: false,
+      canChangeAccess: false,
+    },
+  });
+  await user.click(await screen.findByRole("link", { name: "bundle" }));
+  await screen.findByRole("row", { name: /review/ });
+  for (const name of ["Add skills", "Share", "More"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
 });

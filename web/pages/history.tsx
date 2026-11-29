@@ -1,0 +1,194 @@
+import { useState } from "react";
+import { z } from "zod";
+import { diffLines } from "diff";
+import { skillDetail } from "../../shared/skills";
+import { ago, request, useResource } from "../lib/api";
+import { useAction } from "../lib/action";
+import { Button } from "../components/ui/button";
+import { Tag } from "../components/ui/tag";
+import { ListRow } from "../components/ui/list-row";
+import { DiffBlock } from "../components/ui/diff-block";
+const versions = skillDetail
+  .pick({ message: true, authorName: true, authorAgent: true, createdAt: true })
+  .extend({ number: z.number() })
+  .array();
+const snapshot = skillDetail.pick({ files: true });
+type Files = z.infer<typeof snapshot>["files"];
+function Changes({
+  before,
+  after,
+  number,
+}: {
+  before: Files;
+  after: Files;
+  number: number;
+}) {
+  const previous = new Map(before.map((f) => [f.path, f.content])),
+    current = new Map(after.map((f) => [f.path, f.content]));
+  const paths = [...new Set([...current.keys(), ...previous.keys()])].filter(
+    (path) => current.get(path) !== previous.get(path),
+  );
+  return (
+    <section className="min-w-0 flex-1 space-y-3">
+      <h2 className="text-caption text-ink-faint flex justify-between">
+        v{number}
+        {number > 1 && " compared with v" + (number - 1)}
+        <span>
+          {paths.length} {paths.length === 1 ? "file" : "files"} changed
+        </span>
+      </h2>
+      {paths.map((path) => {
+        const lines = diffLines(
+          previous.get(path) ?? "",
+          current.get(path) ?? "",
+        ).flatMap((part) =>
+          part.value
+            ? part.value
+                .replace(/\n$/, "")
+                .split("\n")
+                .map((text) => ({
+                  text,
+                  type: part.added
+                    ? ("add" as const)
+                    : part.removed
+                      ? ("remove" as const)
+                      : ("context" as const),
+                }))
+            : [],
+        );
+        const added = lines.filter((l) => l.type === "add").length,
+          removed = lines.filter((l) => l.type === "remove").length,
+          count = Math.max(added, removed);
+        return (
+          <DiffBlock
+            key={path}
+            file={path}
+            lines={lines}
+            count={
+              count +
+              " line" +
+              (count === 1 ? "" : "s") +
+              " " +
+              (added && removed ? "changed" : removed ? "removed" : "added")
+            }
+          />
+        );
+      })}
+    </section>
+  );
+}
+function Comparison({ path, number }: { path: string; number: number }) {
+  const current = useResource(path + number, snapshot);
+  if (current.error) return <p className="text-danger">{current.error}</p>;
+  if (!current.data) return null;
+  return number === 1 ? (
+    <Changes number={number} before={[]} after={current.data.files} />
+  ) : (
+    <Previous
+      path={path + (number - 1)}
+      after={current.data.files}
+      number={number}
+    />
+  );
+}
+function Previous({
+  path,
+  after,
+  number,
+}: {
+  path: string;
+  after: Files;
+  number: number;
+}) {
+  const previous = useResource(path, snapshot);
+  return previous.data ? (
+    <Changes before={previous.data.files} after={after} number={number} />
+  ) : (
+    <p className="text-danger">{previous.error}</p>
+  );
+}
+export function History({
+  name,
+  edit,
+  restored,
+}: {
+  name: string;
+  edit: boolean;
+  restored: (s: z.infer<typeof skillDetail>) => void;
+}) {
+  const path = "skills/" + name + "/versions";
+  const list = useResource(path, versions);
+  const [chosen, select] = useState<number>();
+  const live = list.data?.[0]?.number,
+    selected = chosen ?? live;
+  const action = useAction();
+  return (
+    <>
+      <div className="flex items-start gap-8">
+        <section className="w-100">
+          <h2 className="text-caption text-ink-faint px-2">Versions</h2>
+          {list.data?.map((v) => (
+            <ListRow
+              key={v.number}
+              selected={selected === v.number}
+              title={
+                <Button
+                  className="h-auto px-0"
+                  variant="bare"
+                  onClick={() => select(v.number)}
+                >
+                  v{v.number} · {v.message}
+                </Button>
+              }
+              meta={
+                (v.authorAgent
+                  ? v.authorName.trim().split(/\s+/)[0] + "'s agent"
+                  : v.authorName) +
+                " · " +
+                ago(v.createdAt)
+              }
+              trailing={
+                <>
+                  {live === v.number && <Tag tone="accent">Live</Tag>}
+                  {edit &&
+                    (v.number === live ? live > 1 : selected === v.number) && (
+                      <Button
+                        disabled={action.busy}
+                        onClick={() =>
+                          action.run(async () => {
+                            restored(
+                              await request(
+                                "skills/" + name + "/restore",
+                                skillDetail,
+                                "POST",
+                                {
+                                  version:
+                                    v.number === live ? v.number - 1 : v.number,
+                                },
+                              ),
+                            );
+                            list.setData(await request(path, versions));
+                            select(undefined);
+                          })
+                        }
+                      >
+                        {v.number === live ? "Undo" : "Restore"}
+                      </Button>
+                    )}
+                </>
+              }
+            />
+          ))}
+        </section>
+        {selected && (
+          <Comparison key={selected} path={path + "/"} number={selected} />
+        )}
+      </div>
+      {(action.error || list.error) && (
+        <p role="alert" className="text-danger">
+          {action.error || list.error}
+        </p>
+      )}
+    </>
+  );
+}

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SidebarState } from "./page-header";
+import { NewStack, stackList } from "../pages/stack";
 import { agents } from "../../shared/skills";
 import { request, ago, useResource } from "../lib/api";
 import { ConnectDialog } from "./connect-dialog";
@@ -27,6 +27,7 @@ import {
   Sun,
   Moon,
   LogOut,
+  Layers,
   LayoutGrid,
   PanelLeft,
   Settings,
@@ -56,7 +57,21 @@ export const workspace = [
 export function AppShell() {
   const theme = useTheme();
   const account = useContext(Account)!;
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(
+    () => localStorage.getItem("sidebar-collapsed") !== "true",
+  );
+  const [creating, create] = useState(false);
+  const [stackRevision, setStackRevision] = useState(0);
+  const refreshStacks = () => setStackRevision((v) => v + 1);
+  const stacks = useResource("stacks", stackList, stackRevision);
+  const rail = (label: string) =>
+    open
+      ? {}
+      : {
+          title: label,
+          "aria-label": label,
+          className: "size-8 justify-center p-0",
+        };
   const [connecting, setConnecting] = useState(false);
   const [revision, setRevision] = useState(0);
   const { data } = useResource("agents", agents, revision);
@@ -65,139 +80,197 @@ export function AppShell() {
   const toggle = (
     <IconButton
       aria-label={open ? "Collapse sidebar" : "Expand sidebar"}
-      onClick={() => setOpen(!open)}
+      className="size-8"
+      title={open ? "Collapse sidebar" : "Expand sidebar"}
+      onClick={() => {
+        localStorage.setItem("sidebar-collapsed", String(open));
+        setOpen(!open);
+      }}
     >
       <PanelLeft />
     </IconButton>
   );
   const links = (items: typeof views | typeof workspace) =>
     items.map(([to, label, Icon]) => (
-      <SidebarItem key={to} asChild icon={<Icon />} active={pathname === to}>
+      <SidebarItem
+        {...rail(label)}
+        key={to}
+        asChild
+        icon={<Icon />}
+        active={pathname === to}
+      >
         <NavLink end to={to}>
-          {label}
+          {open && label}
         </NavLink>
       </SidebarItem>
     ));
   return (
     <div className="flex h-dvh">
-      {open && (
-        <Sidebar>
-          <SidebarHeader>
+      <Sidebar
+        collapsed={!open}
+        className="transition-[width] duration-200 motion-reduce:transition-none"
+      >
+        <SidebarHeader
+          className={open ? undefined : "h-auto flex-col gap-1 p-0"}
+        >
+          <Link
+            to="/"
+            title="Nimbase"
+            className="grid size-8 place-items-center"
+          >
             <img src="/mark.svg" className="size-6" alt="Nimbase" />
-            {toggle}
-          </SidebarHeader>
-          <nav>
-            <SidebarGroup>{links(views)}</SidebarGroup>
-            <SidebarGroup caption="Workspace">{links(workspace)}</SidebarGroup>
-            <SidebarGroup caption="Agents">
-              {data?.map(({ name, lastUsedAt }) => (
-                <Menu key={name}>
-                  <MenuTrigger asChild>
-                    <SidebarItem
-                      asChild
-                      icon={<AgentLogo name={name} />}
-                      meta={ago(lastUsedAt)}
+          </Link>
+          {toggle}
+        </SidebarHeader>
+        <nav>
+          <SidebarGroup>{links(views)}</SidebarGroup>
+          <SidebarGroup caption={open ? "Stacks" : undefined}>
+            {stacks.data?.map(({ name }) => (
+              <SidebarItem
+                {...rail(name)}
+                key={name}
+                asChild
+                active={pathname === "/stacks/" + name}
+                icon={<Layers />}
+              >
+                <NavLink className="font-mono" to={"/stacks/" + name}>
+                  {open && name}
+                </NavLink>
+              </SidebarItem>
+            ))}
+            <SidebarAdd {...rail("New stack")} onClick={() => create(true)}>
+              {open && "New stack"}
+            </SidebarAdd>
+          </SidebarGroup>
+          <SidebarGroup caption={open ? "Workspace" : undefined}>
+            {links(workspace)}
+          </SidebarGroup>
+          <SidebarGroup caption={open ? "Agents" : undefined}>
+            {data?.map(({ name, lastUsedAt }) => (
+              <Menu key={name}>
+                <MenuTrigger asChild>
+                  <SidebarItem
+                    asChild
+                    icon={<AgentLogo name={name} />}
+                    meta={open ? ago(lastUsedAt) : undefined}
+                  >
+                    <Button
+                      variant="bare"
+                      className={
+                        open
+                          ? "w-full justify-start font-normal"
+                          : "size-8 justify-center p-0"
+                      }
+                      {...rail(name)}
                     >
-                      <Button
-                        variant="bare"
-                        className="w-full justify-start font-normal"
-                      >
-                        {name}
-                      </Button>
-                    </SidebarItem>
-                  </MenuTrigger>
-                  <MenuContent width="sm" align="start">
-                    <MenuItem
-                      danger
-                      onSelect={async () => {
-                        try {
-                          await request(
-                            "agents/" + encodeURIComponent(name),
-                            z.null(),
-                            "DELETE",
-                          );
-                          setRevision((v) => v + 1);
-                          setError("");
-                        } catch (e) {
-                          setError((e as Error).message);
-                        }
-                      }}
-                    >
-                      Disconnect
-                    </MenuItem>
-                  </MenuContent>
-                </Menu>
-              ))}
-              <SidebarAdd onClick={() => setConnecting(true)}>
-                Connect an agent
-              </SidebarAdd>
-            </SidebarGroup>
-          </nav>
-          <SidebarFooter>
-            <Menu>
-              <MenuTrigger asChild>
-                <Button
-                  variant="bare"
-                  className="rounded-row hover:bg-sub data-[state=open]:bg-sub text-ink h-auto w-full justify-between px-2.5 py-2 text-left font-normal"
-                >
-                  <span>
-                    {account.session.user?.name}
-                    <span className="text-label text-ink-faint block">
-                      {account.session.workspace?.name}
+                      {open && name}
+                    </Button>
+                  </SidebarItem>
+                </MenuTrigger>
+                <MenuContent width="sm" align="start">
+                  <MenuItem
+                    danger
+                    onSelect={async () => {
+                      try {
+                        await request(
+                          "agents/" + encodeURIComponent(name),
+                          z.null(),
+                          "DELETE",
+                        );
+                        setRevision((v) => v + 1);
+                        setError("");
+                      } catch (e) {
+                        setError((e as Error).message);
+                      }
+                    }}
+                  >
+                    Disconnect
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            ))}
+            <SidebarAdd
+              {...rail("Connect an agent")}
+              onClick={() => setConnecting(true)}
+            >
+              {open && "Connect an agent"}
+            </SidebarAdd>
+          </SidebarGroup>
+        </nav>
+        <SidebarFooter>
+          <Menu>
+            <MenuTrigger asChild>
+              <Button
+                variant="bare"
+                className="rounded-row hover:bg-sub data-[state=open]:bg-sub text-ink h-auto w-full justify-between px-2.5 py-2 text-left font-normal"
+                {...rail("Account")}
+              >
+                {open ? (
+                  <>
+                    <span>
+                      {account.session.user?.name}
+                      <span className="text-label text-ink-faint block">
+                        {account.session.workspace?.name}
+                      </span>
                     </span>
-                  </span>
-                  <ChevronsUpDown />
-                </Button>
-              </MenuTrigger>
-              <MenuContent side="top" align="start">
-                <MenuLabel>
-                  <span className="block truncate">
-                    {account.session.user?.name}
-                  </span>
-                  <span className="text-caption text-ink-faint block truncate font-normal">
-                    {account.session.user?.email}
-                  </span>
-                </MenuLabel>
-                <MenuSeparator />
-                <MenuItem asChild>
-                  <Link to="/settings">
-                    <Settings />
-                    Settings
-                  </Link>
-                </MenuItem>
-                <MenuSeparator />
-                <MenuCaption>Appearance</MenuCaption>
-                <MenuRadioGroup
-                  aria-label="Appearance"
-                  value={theme}
-                  onValueChange={setTheme}
-                >
-                  {(
-                    [
-                      ["system", "System", Monitor],
-                      ["light", "Light", Sun],
-                      ["dark", "Dark", Moon],
-                    ] as const
-                  ).map(([value, label, Icon]) => (
-                    <MenuRadioItem
-                      key={value}
-                      value={value}
-                      onSelect={(event) => event.preventDefault()}
-                    >
-                      <Icon />
-                      {label}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-                <MenuSeparator />
-                <MenuItem onSelect={account.signOut}>
-                  <LogOut />
-                  Sign out
-                </MenuItem>
-              </MenuContent>
-            </Menu>
-          </SidebarFooter>
-        </Sidebar>
+                    <ChevronsUpDown />
+                  </>
+                ) : (
+                  <UserRound />
+                )}
+              </Button>
+            </MenuTrigger>
+            <MenuContent side="top" align="start">
+              <MenuLabel>
+                <span className="block truncate">
+                  {account.session.user?.name}
+                </span>
+                <span className="text-caption text-ink-faint block truncate font-normal">
+                  {account.session.user?.email}
+                </span>
+              </MenuLabel>
+              <MenuSeparator />
+              <MenuItem asChild>
+                <Link to="/settings">
+                  <Settings />
+                  Settings
+                </Link>
+              </MenuItem>
+              <MenuSeparator />
+              <MenuCaption>Appearance</MenuCaption>
+              <MenuRadioGroup
+                aria-label="Appearance"
+                value={theme}
+                onValueChange={setTheme}
+              >
+                {(
+                  [
+                    ["system", "System", Monitor],
+                    ["light", "Light", Sun],
+                    ["dark", "Dark", Moon],
+                  ] as const
+                ).map(([value, label, Icon]) => (
+                  <MenuRadioItem
+                    key={value}
+                    value={value}
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    <Icon />
+                    {label}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuItem onSelect={account.signOut}>
+                <LogOut />
+                Sign out
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        </SidebarFooter>
+      </Sidebar>
+      {creating && (
+        <NewStack refresh={refreshStacks} close={() => create(false)} />
       )}
       {connecting && (
         <ConnectDialog
@@ -208,9 +281,7 @@ export function AppShell() {
         />
       )}
       <main className="relative min-w-0 flex-1 overflow-auto">
-        <SidebarState.Provider value={{ open, expand: () => setOpen(true) }}>
-          <Outlet />
-        </SidebarState.Provider>
+        <Outlet context={refreshStacks} />
         {error && <p role="alert">{error}</p>}
       </main>
     </div>

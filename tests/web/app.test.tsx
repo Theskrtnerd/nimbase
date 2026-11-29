@@ -26,10 +26,19 @@ test("sidebar follows navigation and reopens on the current page", async () => {
   ).toBeTruthy();
   expect(screen.queryByLabelText("Expand sidebar")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-  expect(screen.getByLabelText("Expand sidebar").closest("header")).toBe(
-    screen.getByRole("heading", { name: "People" }).closest("header"),
+  expect(screen.getByLabelText("Expand sidebar").closest("aside")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "People" }).textContent).toBe("");
+  await user.click(screen.getByRole("button", { name: "Account" }));
+  expect(await screen.findByText("Sign out")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  cleanup();
+  render(
+    <MemoryRouter>
+      <App />
+    </MemoryRouter>,
   );
-  expect(screen.queryByRole("navigation")).toBeNull();
+  await screen.findByLabelText("Expand sidebar");
+  await user.click(screen.getByRole("link", { name: "People" }));
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   expect(screen.getByRole("link", { current: "page" }).textContent).toBe(
     "People",

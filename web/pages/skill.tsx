@@ -1,3 +1,5 @@
+import { History } from "./history";
+import { Tabs, TabsList, TabsPanel, TabsTrigger } from "../components/ui/tabs";
 import { PageHeader } from "../components/page-header";
 import { useState } from "react";
 import { z } from "zod";
@@ -13,7 +15,7 @@ import {
   MenuItem,
 } from "../components/ui/menu";
 import { ListRow } from "../components/ui/list-row";
-import { useNavigate, useParams } from "react-router";
+import { useMatch, useNavigate, useParams } from "react-router";
 import Markdown from "react-markdown";
 import { skillAccess, skillDetail } from "../../shared/skills";
 import { request, ago, useResource } from "../lib/api";
@@ -37,10 +39,11 @@ function Detail({ name }: { name: string }) {
   const [sharing, share] = useState(false);
   const [deleting, confirm] = useState(false);
   const action = useAction();
+  const history = useMatch("/skills/:name/history");
   const navigate = useNavigate();
-  const [path, setPath] = useState("SKILL.md");
+
   const [editing, setEditing] = useState(false);
-  const shown = data?.files.find((f) => f.path === path)?.content ?? "";
+
   return (
     <>
       <PageHeader>
@@ -74,69 +77,72 @@ function Detail({ name }: { name: string }) {
                   Share
                 </Button>
               )}
-              {access.data?.canDelete && (
-                <Menu>
-                  <MenuTrigger asChild>
-                    <IconButton aria-label="More">
-                      <Ellipsis />
-                    </IconButton>
-                  </MenuTrigger>
-                  <MenuContent align="end">
+              <Menu>
+                <MenuTrigger asChild>
+                  <IconButton aria-label="More">
+                    <Ellipsis />
+                  </IconButton>
+                </MenuTrigger>
+                <MenuContent align="end">
+                  <MenuItem asChild>
+                    <a download href={"/api/skills/" + name + "/download"}>
+                      Download
+                    </a>
+                  </MenuItem>
+                  {access.data?.canDelete && (
                     <MenuItem danger onSelect={() => confirm(true)}>
                       Delete skill
                     </MenuItem>
-                  </MenuContent>
-                </Menu>
-              )}
+                  )}
+                </MenuContent>
+              </Menu>
             </header>
-            <div className="flex items-start gap-6">
-              <nav aria-label="Files" className="grid w-46 gap-1">
-                {data.files.map((f) => (
-                  <Button
-                    key={f.path}
-                    variant="bare"
-                    className={
-                      "justify-start font-mono " +
-                      (path === f.path ? "bg-accent-tint" : "")
-                    }
-                    aria-pressed={path === f.path}
-                    onClick={() => setPath(f.path)}
-                  >
-                    {f.path}
-                  </Button>
-                ))}
-              </nav>
-              <Card className="min-w-0 flex-1 p-6">
-                {path.endsWith(".md") ? (
-                  <article className="[&_h1]:text-title [&_code]:bg-sub [&_code]:rounded-tag [&_pre]:bg-sub [&_pre]:rounded-control space-y-1.5 leading-relaxed [&_code]:px-1 [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-auto [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5">
-                    <Markdown skipHtml>
-                      {path === "SKILL.md" ? data.instructions : shown}
-                    </Markdown>
-                  </article>
-                ) : (
-                  <pre className="overflow-auto font-mono">{shown}</pre>
-                )}
-              </Card>
-              <aside className="w-56">
-                <h2 className="text-caption text-ink-faint font-medium">
-                  Shared with
-                </h2>
-                {access.error && <p className="text-danger">{access.error}</p>}
-                {access.data?.grants.length === 0 && <p>Only you</p>}
-                {access.data?.grants.map((g) => (
-                  <ListRow
-                    key={g.kind + g.id}
-                    className="-mx-2"
-                    title={grantName(g)}
-                    trailing={
-                      <span className="text-label text-ink-faint">
-                        Can {g.level}
-                      </span>
-                    }
-                  />
-                ))}
-              </aside>
-            </div>
+            <Tabs
+              value={history ? "History" : "Files"}
+              onValueChange={(v) =>
+                navigate(
+                  "/skills/" + name + (v === "History" ? "/history" : ""),
+                )
+              }
+            >
+              <TabsList>
+                <TabsTrigger value="Files">Files</TabsTrigger>
+                <TabsTrigger value="History">History</TabsTrigger>
+              </TabsList>
+              <TabsPanel value="History" className="py-5">
+                <History
+                  name={name}
+                  edit={(access.data?.level ?? data.access) === "edit"}
+                  restored={setData}
+                />
+              </TabsPanel>
+              <TabsPanel value="Files" className="py-5">
+                <div className="flex items-start gap-6">
+                  <Files data={data} />
+                  <aside className="w-56">
+                    <h2 className="text-caption text-ink-faint font-medium">
+                      Shared with
+                    </h2>
+                    {access.error && (
+                      <p className="text-danger">{access.error}</p>
+                    )}
+                    {access.data?.grants.length === 0 && <p>Only you</p>}
+                    {access.data?.grants.map((g) => (
+                      <ListRow
+                        key={g.kind + g.id}
+                        className="-mx-2"
+                        title={grantName(g)}
+                        trailing={
+                          <span className="text-label text-ink-faint">
+                            Can {g.level}
+                          </span>
+                        }
+                      />
+                    ))}
+                  </aside>
+                </div>
+              </TabsPanel>
+            </Tabs>
           </div>
           {sharing && access.data && (
             <Share
@@ -187,6 +193,88 @@ function Detail({ name }: { name: string }) {
           )}
         </>
       )}
+    </>
+  );
+}
+
+const publicSkill = skillDetail.pick({
+  name: true,
+  description: true,
+  version: true,
+  createdAt: true,
+  instructions: true,
+  files: true,
+});
+function Files({
+  data,
+}: {
+  data: Pick<z.infer<typeof publicSkill>, "instructions" | "files">;
+}) {
+  const [path, setPath] = useState("SKILL.md");
+  const shown = data?.files.find((f) => f.path === path)?.content ?? "";
+  return (
+    <>
+      {" "}
+      <nav aria-label="Files" className="grid w-46 gap-1">
+        {data.files.map((f) => (
+          <Button
+            key={f.path}
+            variant="bare"
+            className={
+              "justify-start font-mono " +
+              (path === f.path ? "bg-accent-tint" : "")
+            }
+            aria-pressed={path === f.path}
+            onClick={() => setPath(f.path)}
+          >
+            {f.path}
+          </Button>
+        ))}
+      </nav>
+      <Card className="min-w-0 flex-1 p-6">
+        {path.endsWith(".md") ? (
+          <article className="[&_h1]:text-title [&_code]:bg-sub [&_code]:rounded-tag [&_pre]:bg-sub [&_pre]:rounded-control space-y-1.5 leading-relaxed [&_code]:px-1 [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-auto [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5">
+            <Markdown skipHtml>
+              {path === "SKILL.md" ? data.instructions : shown}
+            </Markdown>
+          </article>
+        ) : (
+          <pre className="overflow-auto font-mono">{shown}</pre>
+        )}
+      </Card>
+    </>
+  );
+}
+export function PublicSkill() {
+  const { token } = useParams();
+  return <PublicDetail key={token} token={token!} />;
+}
+function PublicDetail({ token }: { token: string }) {
+  const path = "public/skills/" + encodeURIComponent(token);
+  const { data, error } = useResource(path, publicSkill);
+  if (!data) return error ? <p>This link is no longer valid.</p> : null;
+  return (
+    <>
+      <header className="border-line-soft flex h-12 items-center gap-3 border-b px-6">
+        <a href="/">
+          <img src="/mark.svg" alt="Nimbase" className="size-6" />
+        </a>
+        <h1 className="font-mono">{data.name}</h1>
+      </header>
+      <main className="space-y-4 p-6">
+        <p>{data.description}</p>
+        <p className="text-ink-faint">
+          v{data.version} · {ago(data.createdAt)}
+        </p>
+        <Button asChild>
+          <a download href={"/api/" + path + "/download"}>
+            Download
+          </a>
+        </Button>
+        <div className="flex items-start gap-6">
+          <Files data={data} />
+        </div>
+      </main>
     </>
   );
 }

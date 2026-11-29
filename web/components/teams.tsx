@@ -1,3 +1,11 @@
+import { Card } from "./ui/card";
+import {
+  Table,
+  TableHeaderRow,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "./ui/table";
 import { useState } from "react";
 import { z } from "zod";
 import { teams, people } from "../../shared/skills";
@@ -25,23 +33,40 @@ export function Teams({
       {admin && <Button onClick={() => select(null)}>New team</Button>}
       {error && <p className="text-danger">{error}</p>}
       {data?.length === 0 && <p>No teams yet.</p>}
-      {data?.map((t) => (
-        <div
-          className="border-line-soft flex items-center gap-4 border-b py-2"
-          key={t.id}
-        >
-          {admin ? (
-            <Button variant="bare" onClick={() => select(t)}>
-              {t.name}
-            </Button>
-          ) : (
-            t.name
-          )}
-          <span className="text-ink-faint">
-            {t.members.map((m) => m.name).join(", ")}
-          </span>
-        </div>
-      ))}
+      {Boolean(data?.length) && (
+        <Card>
+          <Table>
+            <thead>
+              <TableHeaderRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Members</TableHead>
+              </TableHeaderRow>
+            </thead>
+            <tbody>
+              {data?.map((t) => (
+                <TableRow
+                  key={t.id}
+                  onClick={admin ? () => select(t) : undefined}
+                  className={admin ? "hover:bg-sub cursor-pointer" : undefined}
+                >
+                  <TableCell>
+                    {admin ? (
+                      <Button variant="bare" onClick={() => select(t)}>
+                        {t.name}
+                      </Button>
+                    ) : (
+                      t.name
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {t.members.map((m) => m.name).join(", ")}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      )}
       {selected !== undefined && (
         <TeamEditor
           team={selected}

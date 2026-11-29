@@ -8,8 +8,8 @@ export function ListRow({
   selected,
   className,
   ...props
-}: ComponentProps<"div"> & {
-  title: string;
+}: Omit<ComponentProps<"div">, "title"> & {
+  title: ReactNode;
   meta?: ReactNode;
   trailing?: ReactNode;
   selected?: boolean;
