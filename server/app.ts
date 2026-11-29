@@ -1,4 +1,3 @@
-import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { connectorRoutes } from "./mcp/routes.js";
 import { agentConnection } from "./db/schema.js";
@@ -137,10 +136,5 @@ export function createApp(database: Database, auth = createAuth(database)) {
       }),
     ),
   );
-  if (process.env.NODE_ENV === "production") {
-    app.all("/api/*", (c) => c.notFound());
-    app.use("/*", serveStatic({ root: "dist/web" }));
-    app.get("/*", serveStatic({ path: "dist/web/index.html" }));
-  }
   return app;
 }

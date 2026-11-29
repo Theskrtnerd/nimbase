@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/.data
+**/.env*
+.git
+.github
+.vercel
+coverage
+tests
+**/.DS_Store
+**/*.log

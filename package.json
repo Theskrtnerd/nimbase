@@ -6,7 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "bin": {
     "nimbase": "dist/cli/index.js"
@@ -69,6 +69,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "check": "prettier --check . && eslint . && tsc && vitest run && vite build && tsc -p tsconfig.build.json",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx server/db/migrate.ts",
     "db:generate": "drizzle-kit generate"
   },
   "prettier": {
