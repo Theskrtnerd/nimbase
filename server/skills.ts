@@ -1,18 +1,21 @@
 import { createHash } from "node:crypto";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, ne, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import * as api from "../shared/skills.js";
 import {
   membership,
+  workspace,
+  skillGrant,
+  teamMember,
   skill,
   skillVersion as version,
   skillVersionFile as entry,
   blob,
   user,
 } from "./db/schema.js";
-type Db = PgDatabase<PgQueryResultHKT>;
+export type Db = PgDatabase<PgQueryResultHKT>;
 type File = z.infer<typeof api.file>;
 export class SkillError extends Error {
   constructor(
@@ -34,7 +37,53 @@ async function access(db: Db, a: Access) {
       ),
     );
   if (!member) throw new SkillError(403, "Join a workspace first.");
-  return eq(skill.workspaceId, a.workspaceId);
+  const owner = sql<boolean>`${skill.createdBy} = ${a.userId}`;
+  const matches = sql`from ${skillGrant} where ${skillGrant.skillId} = ${skill.id} and
+  (${skillGrant.kind} = 'workspace' or (${skillGrant.kind}='user' and ${skillGrant.subjectId}=${a.userId}) or
+  (${skillGrant.kind}='team' and ${skillGrant.subjectId} in (select ${teamMember.teamId} from ${teamMember} where ${teamMember.userId}=${a.userId})))`;
+  const canDelete = sql<boolean>`(${owner} or ${member.role === "admin"})`;
+  const level = sql<
+    "edit" | "use"
+  >`case when ${canDelete} or exists(select 1 ${matches} and ${skillGrant.level}='edit') then 'edit' else 'use' end`;
+  const scope = and(
+    eq(skill.workspaceId, a.workspaceId),
+    sql`(${canDelete} or exists(select 1 ${matches}))`,
+  )!;
+  return {
+    scope,
+    canDelete,
+    granted: sql`exists(select 1 ${matches})`,
+    fields: {
+      access: level,
+      createdByMe: owner,
+      sharedWith: sql<{
+        workspace: boolean;
+        teams: number;
+        people: number;
+      }>`(select json_build_object('workspace',count(*) filter(where kind='workspace')>0,'teams',count(*) filter(where kind='team'),'people',count(*) filter(where kind='user')) from ${skillGrant} where ${skillGrant.skillId}=${skill.id})`,
+    },
+  };
+}
+type Policy = Awaited<ReturnType<typeof access>>;
+export async function lockWorkspace(db: Db, id: string) {
+  await db
+    .select({ id: workspace.id })
+    .from(workspace)
+    .where(eq(workspace.id, id))
+    .for("update");
+}
+export async function skillPermission(db: Db, a: Access, name: string) {
+  const p = await access(db, a);
+  const [row] = await db
+    .select({ id: skill.id, level: p.fields.access, canDelete: p.canDelete })
+    .from(skill)
+    .where(and(p.scope, eq(skill.name, name)));
+  if (!row) throw new SkillError(404, "Skill not found.");
+  return { ...row, canChangeAccess: row.level === "edit" };
+}
+export function requireEdit(level: "edit" | "use") {
+  if (level !== "edit")
+    throw new SkillError(403, "You can use this skill but not edit it.");
 }
 function document(
   name: string,
@@ -101,16 +150,16 @@ const columns = {
   authorAgent: version.authorAgent,
   id: version.id,
 };
-function latest(db: Db) {
+function latest(db: Db, p: Policy) {
   return db
-    .selectDistinctOn([skill.name], columns)
+    .selectDistinctOn([skill.name], { ...columns, ...p.fields })
     .from(skill)
     .innerJoin(version, eq(skill.id, version.skillId))
     .innerJoin(user, eq(user.id, version.authorUserId));
 }
-async function detail(db: Db, scope: ReturnType<typeof eq>, name: string) {
-  const [row] = await latest(db)
-    .where(and(scope, eq(skill.name, name)))
+async function detail(db: Db, p: Policy, name: string) {
+  const [row] = await latest(db, p)
+    .where(and(p.scope, eq(skill.name, name)))
     .orderBy(skill.name, desc(version.number));
   if (!row) throw new SkillError(404, "Skill not found.");
   const { id, createdAt, ...rest } = row;
@@ -126,19 +175,34 @@ async function detail(db: Db, scope: ReturnType<typeof eq>, name: string) {
   return { ...rest, instructions, createdAt: createdAt.toISOString(), files };
 }
 export async function readSkill(db: Db, a: Access, name: string) {
-  return detail(db, await access(db, a), name);
+  return db.transaction(async (tx) => detail(tx, await access(tx, a), name), {
+    isolationLevel: "repeatable read",
+    accessMode: "read only",
+  });
 }
-export async function listSkills(db: Db, a: Access, mine: boolean) {
-  const rows = await latest(db)
-    .where(
-      and(
-        await access(db, a),
-        mine ? eq(skill.createdBy, a.userId) : undefined,
-      ),
-    )
-    .orderBy(skill.name, desc(version.number));
-  return rows.map((row) =>
-    api.summary.parse({ ...row, createdAt: row.createdAt.toISOString() }),
+export async function listSkills(
+  db: Db,
+  a: Access,
+  mine: boolean,
+  shared = false,
+) {
+  return db.transaction(
+    async (tx) => {
+      const p = await access(tx, a);
+      const rows = await latest(tx, p)
+        .where(
+          and(
+            p.scope,
+            shared ? and(ne(skill.createdBy, a.userId), p.granted) : undefined,
+            mine ? eq(skill.createdBy, a.userId) : undefined,
+          ),
+        )
+        .orderBy(skill.name, desc(version.number));
+      return rows.map((row) =>
+        api.summary.parse({ ...row, createdAt: row.createdAt.toISOString() }),
+      );
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
   );
 }
 type Save =
@@ -154,7 +218,8 @@ export async function saveSkill(
   authorAgent: string | null = null,
 ) {
   return db.transaction(async (tx) => {
-    const scope = await access(tx, a);
+    await lockWorkspace(tx, a.workspaceId);
+    const policy = await access(tx, a);
     let files: File[] = [];
     let skillId: string | undefined;
     let number = 1;
@@ -172,19 +237,21 @@ export async function saveSkill(
         .values({ ...fields, createdBy: a.userId, workspaceId: a.workspaceId })
         .onConflictDoNothing()
         .returning();
-      if (!created && change.kind === "create")
-        throw new SkillError(409, "Choose another skill name.");
+
       if (created) skillId = created.id;
     }
     if (!skillId) {
       const [existing] = await tx
         .select()
         .from(skill)
-        .where(and(scope, eq(skill.name, name)))
+        .where(and(policy.scope, eq(skill.name, name)))
         .for("update");
       if (!existing) throw new SkillError(404, "Skill not found.");
       skillId = existing.id;
-      const live = await detail(tx, scope, name);
+      const live = await detail(tx, policy, name);
+      if (change.kind === "create")
+        throw new SkillError(409, "Choose another skill name.");
+      requireEdit(live.access);
       if (change.kind === "update" || change.kind === "agent") {
         const input = api.updateSkill.parse(change.input);
         const added = change.kind === "agent" ? (change.input.files ?? []) : [];
@@ -239,6 +306,6 @@ export async function saveSkill(
         blobHash: blobs[i].hash,
       })),
     );
-    return detail(tx, scope, name);
+    return detail(tx, policy, name);
   });
 }

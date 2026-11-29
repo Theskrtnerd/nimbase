@@ -545,11 +545,15 @@ test("lists workspace members and restricts renaming to admins", async () => {
     {
       name: "Callum Fraser",
       email: "admin@brackenmoor.example",
+      id: admin.userId,
+      teams: [],
       role: "admin",
     },
     {
       name: "Hannah Lindqvist",
       email: "member@brackenmoor.example",
+      id: member.userId,
+      teams: [],
       role: "member",
     },
   ]);
@@ -605,3 +609,284 @@ test("links GitHub and Google sign-ins with the same verified email", async () =
   profile.emailVerified = true;
   expect(await signIn("google")).toBe(first);
 });
+
+test("workspace sharing follows live grants, roles, teams and invite membership across HTTP and MCP", async () => {
+  const admin = await person(
+    "Callum Fraser",
+    "callum.sharing@brackenmoor.example",
+  );
+  const creator = await person(
+    "Hannah Lindqvist",
+    "hannah.sharing@brackenmoor.example",
+  );
+  const reader = await person(
+    "Ravi Subramanian",
+    "ravi.sharing@brackenmoor.example",
+  );
+  const outsider = await person("Ellis Reed", "ellis@fenmere.example");
+  const ws = await (
+    await admin.request("workspaces", "POST", { name: "Brackenmoor" })
+  ).json();
+  await outsider.request("workspaces", "POST", { name: "Fenmere" });
+  expect(await (await admin.request("invite")).json()).toEqual({ token: null });
+  const invite = async () =>
+    api.invite.parse(await (await admin.request("invite", "POST")).json())
+      .token!;
+  const old = await invite(),
+    token = await invite();
+  expect(Buffer.from(token, "base64url")).toHaveLength(32);
+  expect((await app.request("/api/invites/" + old)).status).toBe(404);
+  expect(await (await app.request("/api/invites/" + token)).json()).toEqual({
+    workspace: "Brackenmoor",
+  });
+  const accept = "invites/" + token + "/accept";
+  expect((await app.request("/api/" + accept, { method: "POST" })).status).toBe(
+    401,
+  );
+  expect((await creator.request("invites/unknown/accept", "POST")).status).toBe(
+    404,
+  );
+  await creator.request("workspaces", "POST", { name: "Empty" });
+  for (const p of [creator, reader, creator])
+    expect(await (await p.request(accept, "POST")).json()).toEqual({
+      ...ws,
+      role: "member",
+    });
+  expect(await (await admin.request(accept, "POST")).json()).toEqual(ws);
+  const draft = { name: "guide", description: "Draft", instructions: "Ready" };
+  await outsider.request("skills", "POST", draft);
+  expect((await outsider.request(accept, "POST")).status).toBe(409);
+  expect(await (await outsider.request(accept, "POST")).json()).toEqual({
+    message: "You already belong to Fenmere.",
+  });
+  const otherToken = (await (await outsider.request("invite", "POST")).json())
+    .token;
+  expect(
+    (await admin.request("invites/" + otherToken + "/accept", "POST")).status,
+  ).toBe(409);
+  for (const method of ["GET", "POST", "DELETE"])
+    expect((await reader.request("invite", method)).status).toBe(403);
+  await admin.request("invite", "DELETE");
+  expect((await app.request("/api/invites/" + token)).status).toBe(404);
+  const team = (
+    await (await admin.request("teams", "POST", { name: "Platform" })).json()
+  ).id;
+  const otherTeam = (
+    await (await outsider.request("teams", "POST", { name: "Platform" })).json()
+  ).id;
+  expect(
+    (await admin.request("teams", "POST", { name: "Platform" })).status,
+  ).toBe(409);
+  for (const [path, method] of [
+    ["teams", "POST"],
+    ["teams/" + team, "PATCH"],
+    ["teams/" + team, "DELETE"],
+  ])
+    expect((await reader.request(path, method, { name: "Else" })).status).toBe(
+      403,
+    );
+  expect(
+    (
+      await admin.request("teams/" + team, "PATCH", {
+        memberIds: [outsider.userId],
+      })
+    ).status,
+  ).toBe(400);
+  await admin.request("teams/" + team, "PATCH", {
+    name: "Support",
+    memberIds: [reader.userId],
+  });
+  expect(await (await reader.request("teams")).json()).toEqual([
+    {
+      name: "Support",
+      id: team,
+      members: [{ id: reader.userId, name: "Ravi Subramanian" }],
+    },
+  ]);
+  expect(await (await reader.request("people")).json()).toContainEqual(
+    expect.objectContaining({ id: reader.userId, teams: ["Support"] }),
+  );
+  const path = "skills/guide",
+    accessPath = path + "/access";
+  await creator.request("skills", "POST", draft);
+  expect(await (await admin.request(path)).json()).toMatchObject({
+    createdByMe: false,
+    access: "edit",
+    sharedWith: { workspace: false, teams: 0, people: 0 },
+  });
+  const conn = await connection(
+    async (input, init) => app.fetch(new Request(input, init)),
+    reader.cookie,
+  );
+  const rpc = (method: string, params: unknown) =>
+    app.request("/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + conn.token,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  const tool = async (name: string, args: unknown) =>
+    (await (await rpc("tools/call", { name, arguments: args })).json()).result;
+  const use = () => tool("use_skill", { name: "guide" });
+  const save = () => tool("save_skill", { ...draft, message: "Save" });
+  const initialize = async () =>
+    (
+      await (
+        await rpc("initialize", {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "Agent", version: "1" },
+        })
+      ).json()
+    ).result.instructions;
+  expect(await initialize()).not.toContain("- guide:");
+  expect((await tool("find_skills", {})).content[0].text).toBe(
+    "No skills found.",
+  );
+  for (const [suffix, method] of [
+    ["", "GET"],
+    ["", "PUT"],
+    ["", "DELETE"],
+    ["/access", "GET"],
+    ["/access", "PUT"],
+  ]) {
+    const res = await reader.request(
+      path + suffix,
+      method,
+      method === "PUT" ? { ...draft, grants: [] } : undefined,
+    );
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual(
+      await (
+        await reader.request(
+          "skills/missing" + suffix,
+          method,
+          method === "PUT" ? { ...draft, grants: [] } : undefined,
+        )
+      ).json(),
+    );
+  }
+  expect(await use()).toEqual(await tool("use_skill", { name: "missing" }));
+  expect((await save()).content[0].text).toContain("Skill not found.");
+  const set = (grants: unknown[]) =>
+    creator.request(accessPath, "PUT", { grants });
+  const direct = { kind: "user", id: reader.userId },
+    group = { kind: "team", id: team },
+    all = { kind: "workspace" };
+  for (const [subject, detail] of [
+    [direct, "ravi.sharing@brackenmoor.example"],
+    [group, "Team · 1 people"],
+    [all, "Workspace · 3 people"],
+  ] as const) {
+    for (const level of ["use", "edit"]) {
+      expect(await (await set([{ ...subject, level }])).json()).toMatchObject({
+        grants: [{ kind: subject.kind, detail, level }],
+      });
+      expect(await (await reader.request(path)).json()).toMatchObject({
+        access: level,
+        createdByMe: false,
+      });
+      expect((await use()).content[0].text).toBe("Ready");
+      expect(await initialize()).toContain("- guide:");
+      expect((await tool("find_skills", {})).content[0].text).toContain(
+        "guide",
+      );
+      expect((await reader.request(path, "PUT", draft)).status).toBe(
+        level === "use" ? 403 : 200,
+      );
+      const saved = await save();
+      if (level === "use") {
+        expect(saved.isError).toBe(true);
+        expect(saved.content[0].text).toContain(
+          "You can use this skill but not edit it.",
+        );
+      } else expect(saved.isError).toBeFalsy();
+      expect(
+        (
+          await reader.request(accessPath, "PUT", {
+            grants: [{ ...subject, level }],
+          })
+        ).status,
+      ).toBe(level === "use" ? 403 : 200);
+      expect((await reader.request(path, "DELETE")).status).toBe(403);
+    }
+  }
+  for (const subject of [
+    { kind: "user", id: outsider.userId },
+    { kind: "team", id: otherTeam },
+    { kind: "workspace", id: "other" },
+  ])
+    expect((await set([{ ...subject, level: "edit" }])).status).toBe(400);
+  await set([
+    { ...direct, level: "use" },
+    { ...group, level: "edit" },
+    { ...all, level: "use" },
+  ]);
+  expect(await (await reader.request("skills?shared=me")).json()).toMatchObject(
+    [{ access: "edit", sharedWith: { workspace: true, teams: 1, people: 1 } }],
+  );
+  expect(await (await reader.request("skills?created=me")).json()).toEqual([]);
+  expect(await (await creator.request("skills?shared=me")).json()).toEqual([]);
+  expect(
+    await (await creator.request("skills?created=me")).json(),
+  ).toMatchObject([{ createdByMe: true }]);
+  expect((await save()).isError).toBeFalsy();
+  await admin.request("teams/" + team, "DELETE");
+  expect((await save()).isError).toBe(true);
+  expect(await (await reader.request(path)).json()).toMatchObject({
+    access: "use",
+    sharedWith: { teams: 0 },
+  });
+  const people = "people/";
+  expect((await reader.request(people + creator.userId, "DELETE")).status).toBe(
+    403,
+  );
+  expect(
+    (await reader.request(people + reader.userId, "PATCH", { role: "admin" }))
+      .status,
+  ).toBe(403);
+  for (const method of ["PATCH", "DELETE"])
+    expect(
+      (await admin.request(people + admin.userId, method, { role: "member" }))
+        .status,
+    ).toBe(409);
+  await set([]);
+  await admin.request(people + reader.userId, "PATCH", { role: "admin" });
+  expect(await (await reader.request(accessPath)).json()).toMatchObject({
+    canDelete: true,
+    level: "edit",
+  });
+  expect((await use()).content[0].text).toBe("Ready");
+  expect((await save()).isError).toBeFalsy();
+  await admin.request(people + reader.userId, "PATCH", { role: "member" });
+  expect((await reader.request(path)).status).toBe(404);
+  const cleanupTeam = (
+    await (await admin.request("teams", "POST", { name: "Cleanup" })).json()
+  ).id;
+  await admin.request("teams/" + cleanupTeam, "PATCH", {
+    memberIds: [reader.userId],
+  });
+  await set([{ ...direct, level: "edit" }]);
+  expect((await admin.request(people + reader.userId, "DELETE")).status).toBe(
+    204,
+  );
+  expect((await rpc("tools/list", {})).status).toBe(401);
+  expect(await (await admin.request("teams")).json()).toMatchObject([
+    { members: [] },
+  ]);
+  expect(await (await creator.request(accessPath)).json()).toMatchObject({
+    grants: [],
+  });
+  expect(await (await reader.request("agents")).json()).toEqual([]);
+  expect((await creator.request(path, "DELETE")).status).toBe(204);
+  await creator.request("skills", "POST", draft);
+  expect(
+    (await creator.request(people + creator.userId, "DELETE")).status,
+  ).toBe(204);
+  expect((await admin.request(path)).status).toBe(200);
+  expect((await admin.request(path, "DELETE")).status).toBe(204);
+  expect((await admin.request(path)).status).toBe(404);
+}, 30000);

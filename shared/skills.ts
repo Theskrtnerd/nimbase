@@ -21,8 +21,20 @@ export const createSkill = z.object({
 export const updateSkill = createSkill
   .pick({ description: true, instructions: true })
   .extend({ message: z.string().optional() });
-export const listQuery = z.object({ created: z.literal("me").optional() });
+export const listQuery = z.object({
+  created: z.literal("me").optional(),
+  shared: z.literal("me").optional(),
+});
 export const summary = z.object({
+  access: z.enum(["use", "edit"]).optional(),
+  createdByMe: z.boolean().optional(),
+  sharedWith: z
+    .object({
+      workspace: z.boolean(),
+      teams: z.number(),
+      people: z.number(),
+    })
+    .optional(),
   name: skillName,
   description,
   version: z.number().int().positive(),
@@ -44,7 +56,13 @@ export const workspace = createWorkspace.extend({
   role: z.enum(["admin", "member"]),
 });
 export const people = z.array(
-  z.object({ name: z.string(), email: z.email(), role: workspace.shape.role }),
+  z.object({
+    id: z.string().optional(),
+    teams: z.array(z.string()).optional(),
+    name: z.string(),
+    email: z.email(),
+    role: workspace.shape.role,
+  }),
 );
 export const session = z.object({
   user: z
@@ -68,3 +86,35 @@ export const agents = z.array(
   z.object({ name: z.string(), lastUsedAt: z.iso.datetime() }),
 );
 export const consentDetails = z.object({ name: z.string(), host: z.string() });
+export const level = z.enum(["use", "edit"]);
+export const subject = z.enum(["user", "team", "workspace"]);
+export const replaceGrants = z.object({
+  grants: z.array(
+    z.object({ kind: subject, id: z.string().optional(), level }),
+  ),
+});
+export const changeTeam = createWorkspace
+  .partial()
+  .extend({ memberIds: z.array(z.string()).optional() });
+export const teams = z.array(
+  createWorkspace.extend({
+    id: z.string(),
+    members: z.array(z.object({ id: z.string(), name: z.string() })),
+  }),
+);
+export const invite = z.object({ token: z.string().nullable() });
+export const invitePreview = z.object({ workspace: z.string() });
+export const skillAccess = z.object({
+  level,
+  canChangeAccess: z.boolean(),
+  canDelete: z.boolean(),
+  grants: z.array(
+    z.object({
+      kind: subject,
+      id: z.string(),
+      name: z.string(),
+      detail: z.string(),
+      level,
+    }),
+  ),
+});

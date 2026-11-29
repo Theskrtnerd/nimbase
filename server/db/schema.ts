@@ -69,6 +69,7 @@ export const verification = pgTable("verification", {
   updatedAt: updated(),
 });
 export const workspace = pgTable("workspace", {
+  inviteToken: text("invite_token").unique(),
   id: id(),
   name: text().notNull(),
   createdAt: created(),
@@ -77,7 +78,7 @@ export const role = pgEnum("workspace_role", ["admin", "member"]);
 const workspaceRef = () =>
   text("workspace_id")
     .notNull()
-    .references(() => workspace.id);
+    .references(() => workspace.id, { onDelete: "cascade" });
 export const membership = pgTable(
   "membership",
   {
@@ -111,7 +112,7 @@ export const skillVersion = pgTable(
     id: id(),
     skillId: text("skill_id")
       .notNull()
-      .references(() => skill.id),
+      .references(() => skill.id, { onDelete: "cascade" }),
     number: integer().notNull(),
     message: text().notNull(),
     authorUserId: text("author_user_id")
@@ -132,7 +133,7 @@ export const skillVersionFile = pgTable(
   {
     versionId: text("version_id")
       .notNull()
-      .references(() => skillVersion.id),
+      .references(() => skillVersion.id, { onDelete: "cascade" }),
     path: text().notNull(),
     blobHash: text("blob_hash")
       .notNull()
@@ -342,3 +343,39 @@ export const agentFeedback = pgTable("agent_feedback", {
   whatHappened: text("what_happened").notNull(),
   createdAt: created(),
 });
+
+export const team = pgTable(
+  "team",
+  {
+    id: id(),
+    workspaceId: workspaceRef(),
+    name: text().notNull(),
+  },
+  (t) => [unique().on(t.workspaceId, t.name)],
+);
+export const teamMember = pgTable(
+  "team_member",
+  {
+    teamId: text("team_id")
+      .notNull()
+      .references(() => team.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => membership.userId, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.teamId, t.userId] })],
+);
+export const grantKind = pgEnum("grant_kind", ["workspace", "user", "team"]);
+export const grantLevel = pgEnum("grant_level", ["use", "edit"]);
+export const skillGrant = pgTable(
+  "skill_grant",
+  {
+    skillId: text("skill_id")
+      .notNull()
+      .references(() => skill.id, { onDelete: "cascade" }),
+    kind: grantKind().notNull(),
+    subjectId: text("subject_id").notNull(),
+    level: grantLevel().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.skillId, t.kind, t.subjectId] })],
+);

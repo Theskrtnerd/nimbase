@@ -15,6 +15,13 @@
       "when": 1795955556816,
       "tag": "0001_connector",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795960939224,
+      "tag": "0002_melted_dorian_gray",
+      "breakpoints": true
     }
   ]
 }
