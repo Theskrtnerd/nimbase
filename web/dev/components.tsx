@@ -93,7 +93,7 @@ export default function Components() {
   const dark = useSyncExternalStore(subscribe, () =>
     document.documentElement.classList.contains("dark"),
   );
-  const [version, setVersion] = useState("Team version");
+  const [access, setAccess] = useState("Can use");
   const [checked, setChecked] = useState(true);
   const menu = (
     <MenuContent>
@@ -206,10 +206,10 @@ export default function Components() {
       </Section>
       <Section title="Segmented">
         <Segmented
-          aria-label="Version"
-          options={["Team version", "My version"]}
-          value={version}
-          onValueChange={setVersion}
+          aria-label="Access"
+          options={["Can use", "Can edit"]}
+          value={access}
+          onValueChange={setAccess}
         />
       </Section>
       <Section title="Tabs">

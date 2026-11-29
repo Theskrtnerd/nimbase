@@ -19,7 +19,7 @@ export default function People() {
     >
       <Tabs defaultValue="Members" className="px-6 pt-4 pb-6">
         <TabsList>
-          {["Members", "Teams", "Guests"].map((t) => (
+          {["Members", "Teams"].map((t) => (
             <TabsTrigger key={t} value={t}>
               {t}
             </TabsTrigger>

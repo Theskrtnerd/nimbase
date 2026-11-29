@@ -25,7 +25,7 @@ function Permission({
   return (
     <Menu defaultOpen={defaultOpen}>
       <MenuTrigger>{level}</MenuTrigger>
-      <MenuContent>
+      <MenuContent align="end">
         {["Can use", "Can edit"].map((v) => (
           <MenuCheckboxItem
             key={v}
@@ -66,8 +66,8 @@ export default function Share() {
             <Input
               ref={input}
               className="min-w-0 flex-1"
-              aria-label="Add a person, team or email"
-              placeholder="Add a person, team or email"
+              aria-label="Add a person or team"
+              placeholder="Add a person or team"
             />
             <Button>Add</Button>
           </div>
@@ -76,7 +76,6 @@ export default function Share() {
               ["Hannah Lindqvist", "hannah@brackenmoor.example", "Can edit"],
               ["Platform team", "Team · 6 people", "Can edit"],
               ["Everyone at Brackenmoor", "Workspace · 24 people", "Can use"],
-              ["marta.reyes@partner.example", "Outside Brackenmoor", "Can use"],
             ].map(([title, meta, level]) => (
               <ListRow
                 key={title}
@@ -91,10 +90,9 @@ export default function Share() {
               />
             ))}
           </div>
-          <div className="border-line-soft flex items-center border-t pt-2">
-            <Link className="size-4" />
+          <div className="border-line-soft border-t pt-2">
             <ListRow
-              className="flex-1"
+              className="-mx-2"
               title="Anyone with the link"
               trailing={<Permission initial="Can use" />}
             />

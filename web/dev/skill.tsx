@@ -3,7 +3,6 @@ import { useNavigate } from "react-router";
 import { PreviewShell } from "./preview-shell";
 import { access, skills } from "./fixtures";
 import { Breadcrumb } from "../components/ui/breadcrumb";
-import { Segmented } from "../components/ui/segmented";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsPanel } from "../components/ui/tabs";
 import { Card } from "../components/ui/card";
@@ -53,10 +52,6 @@ export function SkillPage({
               v13 · {skills[1].changed}
             </p>
           </div>
-          <Segmented
-            aria-label="Version"
-            options={["Team version", "My version"]}
-          />
           <Button>Edit</Button>
           <Button variant="primary" onClick={() => navigate("/preview/share")}>
             Share
