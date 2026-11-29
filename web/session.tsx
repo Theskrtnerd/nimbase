@@ -9,6 +9,7 @@ import { Input } from "./components/ui/input";
 type Session = z.infer<typeof api.session>;
 export const Account = createContext<{
   session: Session;
+  setWorkspace: (workspace: NonNullable<Session["workspace"]>) => void;
   signOut: () => void;
 } | null>(null);
 export function SessionGate() {
@@ -52,21 +53,23 @@ export function SessionGate() {
       setBusy(false);
     }
   }
+  const signOut = () =>
+    act(async () => {
+      await request(
+        "auth/sign-out",
+        z.object({ success: z.boolean() }),
+        "POST",
+        {},
+      );
+      setSession(await request("session", api.session));
+    });
   if (session?.user && session.workspace)
     return (
       <Account.Provider
         value={{
           session,
-          signOut: () =>
-            act(async () => {
-              await request(
-                "auth/sign-out",
-                z.object({ success: z.boolean() }),
-                "POST",
-                {},
-              );
-              setSession(await request("session", api.session));
-            }),
+          signOut,
+          setWorkspace: (workspace) => setSession({ ...session, workspace }),
         }}
       >
         {error && <p role="alert">{error}</p>}
@@ -102,6 +105,17 @@ export function SessionGate() {
             <Button disabled={busy} variant="primary" type="submit">
               Create
             </Button>
+            <p className="text-caption text-ink-faint">
+              Signed in as {session.user.email}
+            </p>
+            <Button
+              variant="bare"
+              type="button"
+              disabled={busy}
+              onClick={signOut}
+            >
+              Sign out
+            </Button>
           </form>
         ) : session.providers.length ? (
           session.providers.map((provider) => (
@@ -129,8 +143,26 @@ export function SessionGate() {
               Continue with {provider === "github" ? "GitHub" : "Google"}
             </Button>
           ))
-        ) : (
+        ) : session.devSignIn ? null : (
           <p>No sign-in provider is set up.</p>
+        )}
+        {!session.user && session.devSignIn && (
+          <Button
+            disabled={busy}
+            onClick={() =>
+              act(async () => {
+                await request(
+                  "auth/dev/sign-in",
+                  z.object({ id: z.string(), email: z.email() }),
+                  "POST",
+                  {},
+                );
+                setSession(await request("session", api.session));
+              })
+            }
+          >
+            Continue as sample user
+          </Button>
         )}
         {error && (
           <p role="alert" className="text-danger">

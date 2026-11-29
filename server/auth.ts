@@ -111,6 +111,9 @@ export function createAuth(db: Database, config = env) {
       schema,
       transaction: true,
     }),
+    account: {
+      accountLinking: { enabled: true },
+    },
     socialProviders: providers,
   });
 }

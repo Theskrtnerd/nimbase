@@ -20,8 +20,14 @@ test("sidebar follows navigation and reopens on the current page", async () => {
     (await screen.findByRole("link", { current: "page" })).textContent,
   ).toBe("All skills");
   await user.click(screen.getByRole("link", { name: "People" }));
-  expect(screen.getByRole("heading", { name: "People" })).toBeTruthy();
+  expect(
+    await screen.findByRole("cell", { name: "Callum Fraser (you)" }),
+  ).toBeTruthy();
+  expect(screen.queryByLabelText("Expand sidebar")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+  expect(screen.getByLabelText("Expand sidebar").closest("header")).toBe(
+    screen.getByRole("heading", { name: "People" }).closest("header"),
+  );
   expect(screen.queryByRole("navigation")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
   expect(screen.getByRole("link", { current: "page" }).textContent).toBe(
@@ -34,12 +40,15 @@ test.each(["/components", "/preview/skills"])(
     vi.stubEnv("DEV", false);
     vi.resetModules();
     const { App } = await import("../../web/app");
-    const { container } = render(
+    serve(session);
+    render(
       <MemoryRouter initialEntries={[path]}>
         <App />
       </MemoryRouter>,
     );
-    expect(container.childElementCount).toBe(0);
+    expect(
+      await screen.findByRole("heading", { name: "Page not found" }),
+    ).toBeTruthy();
   },
 );
 
@@ -70,6 +79,12 @@ const detail = {
 };
 function serve(login: unknown, rows: unknown[] = []) {
   const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === "/api/people")
+      return Response.json([{ ...session.user, role: "admin" }]);
+    if (path === "/api/auth/sign-out") {
+      login = { ...session, user: null, workspace: null };
+      return Response.json({ success: true });
+    }
     if (path === "/api/agents")
       return Response.json([
         { name: "Claude Code", lastUsedAt: new Date().toISOString() },
@@ -206,4 +221,45 @@ test("connects each agent from the sidebar using the current origin", async () =
   expect(
     fetch.mock.calls.filter(([path]) => path === "/api/agents"),
   ).toHaveLength(2);
+});
+
+test("signs out before naming a workspace", async () => {
+  serve({ ...session, workspace: null });
+  const user = await open();
+  expect(
+    await screen.findByText("Signed in as " + session.user.email),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(
+    await screen.findByRole("heading", { name: "Sign in to Nimbase" }),
+  ).toBeTruthy();
+});
+
+test("saves the workspace name in the sidebar", async () => {
+  const fetch = serve(session);
+  const user = await open();
+  await user.click(await screen.findByRole("link", { name: "Settings" }));
+  const name = screen.getByLabelText("Workspace name");
+  await user.clear(name);
+  await user.type(name, "Brackenmoor East");
+  fetch.mockResolvedValueOnce(
+    Response.json({ ...workspace, name: "Brackenmoor East" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Brackenmoor East")).toBeTruthy();
+});
+
+test("disconnects an agent from its sidebar menu", async () => {
+  const fetch = serve(session);
+  const user = await open();
+  await user.click(await screen.findByRole("button", { name: /Claude Code/ }));
+  fetch
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json([]));
+  await user.click(screen.getByRole("menuitem", { name: "Disconnect" }));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/agents/Claude%20Code",
+    expect.objectContaining({ method: "DELETE" }),
+  );
+  expect(screen.queryByRole("button", { name: /Claude Code/ })).toBeNull();
 });

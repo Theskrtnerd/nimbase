@@ -32,6 +32,7 @@ export function SkillEditor({
       <DialogContent title={skill ? "Edit skill" : "New skill"}>
         <form
           className="grid gap-4"
+          onChange={() => setError("")}
           onSubmit={async (e) => {
             e.preventDefault();
             const fields = Object.fromEntries(new FormData(e.currentTarget));
@@ -132,7 +133,13 @@ export function SkillEditor({
               Cancel
             </Button>
             <Button disabled={busy} variant="primary" type="submit">
-              {skill ? "Save" : "Create"}
+              {busy
+                ? skill
+                  ? "Saving…"
+                  : "Creating…"
+                : skill
+                  ? "Save"
+                  : "Create"}
             </Button>
           </DialogFooter>
         </form>

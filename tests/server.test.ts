@@ -1,3 +1,4 @@
+import { betterAuth } from "better-auth";
 import { randomBytes, createHash } from "node:crypto";
 import { env } from "../server/env.js";
 import { devAuthEnabled } from "../server/dev-sign-in.js";
@@ -7,6 +8,8 @@ import { createApp } from "../server/app.js";
 import { createAuth } from "../server/auth.js";
 import { connect, migrate } from "../server/db/client.js";
 import {
+  membership,
+  oauthConsent,
   agentConnection,
   oauthClient,
   agentFeedback,
@@ -98,6 +101,15 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
     (await callum.request("skills", "POST", { ...input, name: "Draft" }))
       .status,
   ).toBe(400);
+  for (const [field, message] of [
+    ["name", "Add a name."],
+    ["description", "Add a description."],
+  ])
+    expect(
+      await (
+        await callum.request("skills", "POST", { ...input, [field]: "" })
+      ).json(),
+    ).toEqual({ message });
   const created = api.skillDetail.parse(
     await (await callum.request("skills", "POST", input)).json(),
   );
@@ -362,12 +374,12 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   const other = await person("Hannah Lindqvist", "other@brackenmoor.example");
   const send: typeof fetch = async (input, init) =>
     app.fetch(new Request(input, init));
-  const { token, revoke } = await connection(send, owner.cookie);
-  async function rpc(method: string, params: unknown) {
+  const { token } = await connection(send, owner.cookie);
+  async function rpc(method: string, params: unknown, bearer = token) {
     const r = await app.request("/mcp", {
       method: "POST",
       headers: {
-        authorization: "Bearer " + token,
+        authorization: "Bearer " + bearer,
         accept: "application/json, text/event-stream",
         "content-type": "application/json",
       },
@@ -451,7 +463,42 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     },
   ]);
   expect(await (await other.request("agents")).json()).toEqual([]);
-  expect((await revoke()).status).toBe(200);
+  const initialize = () =>
+    rpc("initialize", {
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "Cursor", version: "1" },
+    });
+  expect((await initialize()).instructions).toContain(
+    "Skills in this workspace:\n- draft: Prepare notes",
+  );
+  for (let i = 0; i < 12; i++)
+    await owner.request("skills", "POST", {
+      name: "notes-" + i,
+      description: "a".repeat(150),
+      instructions: "",
+    });
+  const { instructions } = await initialize();
+  expect(instructions).toMatch(
+    /And \d+ more\. Call find_skills to see them\.$/,
+  );
+  expect(instructions).not.toContain("a".repeat(121));
+  expect(await rpc("tools/list", {})).not.toHaveProperty("instructions");
+  const second = await connection(send, other.cookie);
+  await rpc("tools/list", {}, second.token);
+  expect((await owner.request("agents/Claude%20Code", "DELETE")).status).toBe(
+    204,
+  );
+  await rpc("tools/list", {}, second.token);
+  expect((await second.revoke()).status).toBe(200);
+  expect(await (await owner.request("agents")).json()).toEqual([]);
+  for (const table of [oauthAccessToken, oauthRefreshToken, oauthConsent])
+    expect(
+      (await db.client.select({ userId: table.userId }).from(table)).map(
+        (row) => row.userId,
+      ),
+    ).not.toContain(owner.userId);
+
   expect(
     (
       await app.request("/mcp", {
@@ -481,4 +528,80 @@ test("lists each agent once by most recent use", async () => {
     { name: "Claude Code", lastUsedAt: "2026-01-03T00:00:00.000Z" },
     { name: "ChatGPT", lastUsedAt: "2026-01-02T00:00:00.000Z" },
   ]);
+});
+
+test("lists workspace members and restricts renaming to admins", async () => {
+  const admin = await person("Callum Fraser", "admin@brackenmoor.example");
+  const member = await person("Hannah Lindqvist", "member@brackenmoor.example");
+  const ws = api.workspace.parse(
+    await (
+      await admin.request("workspaces", "POST", { name: "Brackenmoor" })
+    ).json(),
+  );
+  await db.client
+    .insert(membership)
+    .values({ workspaceId: ws.id, userId: member.userId, role: "member" });
+  expect(await (await member.request("people")).json()).toEqual([
+    {
+      name: "Callum Fraser",
+      email: "admin@brackenmoor.example",
+      role: "admin",
+    },
+    {
+      name: "Hannah Lindqvist",
+      email: "member@brackenmoor.example",
+      role: "member",
+    },
+  ]);
+  expect(
+    (await member.request("workspace", "PATCH", { name: "Brackenmoor East" }))
+      .status,
+  ).toBe(403);
+  expect(
+    await (
+      await admin.request("workspace", "PATCH", { name: "Brackenmoor East" })
+    ).json(),
+  ).toEqual({ ...ws, name: "Brackenmoor East" });
+  expect(await (await member.request("session")).json()).toMatchObject({
+    workspace: { name: "Brackenmoor East" },
+  });
+});
+
+test("links GitHub and Google sign-ins with the same verified email", async () => {
+  const profile = {
+    name: "Callum Fraser",
+    email: "linked@brackenmoor.example",
+    emailVerified: true,
+  };
+  const provider = {
+    clientId: "test",
+    verifyIdToken: async (token: string) => token === "verified",
+  };
+  const linked = betterAuth({
+    ...auth.options,
+    socialProviders: { github: provider, google: provider },
+  });
+  for (const provider of (await linked.$context).socialProviders)
+    provider.getUserInfo = async () => ({
+      user: profile,
+      data: { id: 123, sub: "subject" },
+    });
+  async function signIn(id: "github" | "google") {
+    const response = await linked.api.signInSocial({
+      body: { provider: id, idToken: { token: "verified" } },
+      asResponse: true,
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()).user.id;
+  }
+  const first = await signIn("github");
+  expect(first).toBeTruthy();
+  profile.emailVerified = false;
+  const unverified = await linked.api.signInSocial({
+    body: { provider: "google", idToken: { token: "verified" } },
+    asResponse: true,
+  });
+  expect(unverified.status).toBe(401);
+  profile.emailVerified = true;
+  expect(await signIn("google")).toBe(first);
 });

@@ -1,7 +1,13 @@
 import { Hono, type Context } from "hono";
 import { connectorRoutes } from "./mcp/routes.js";
-import { agentConnection } from "./db/schema.js";
-import { desc, eq, max, sql } from "drizzle-orm";
+import {
+  agentConnection,
+  oauthAccessToken,
+  oauthRefreshToken,
+  oauthConsent,
+  user,
+} from "./db/schema.js";
+import { and, inArray, desc, eq, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Health } from "../shared/health.js";
 import * as api from "../shared/skills.js";
@@ -83,6 +89,52 @@ export function createApp(database: Database, auth = createAuth(database)) {
         rows.map((r) => ({ ...r, lastUsedAt: r.lastUsedAt!.toISOString() })),
       ),
     );
+  });
+  app.delete("/api/agents/:name", async (c) => {
+    const uid = c.get("userId");
+    await db.transaction(async (tx) => {
+      const clients = await tx
+        .delete(agentConnection)
+        .where(
+          and(
+            eq(agentConnection.userId, uid),
+            eq(agentConnection.name, c.req.param("name")),
+          ),
+        )
+        .returning();
+      if (clients.length)
+        for (const table of [oauthAccessToken, oauthRefreshToken, oauthConsent])
+          await tx.delete(table).where(
+            and(
+              eq(table.userId, uid),
+              inArray(
+                table.clientId,
+                clients.map((c) => c.clientId),
+              ),
+            ),
+          );
+    });
+    return c.body(null, 204);
+  });
+  app.get("/api/people", async (c) => {
+    const ws = await currentWorkspace(c.get("userId"));
+    if (!ws) throw new SkillError(403, "Join a workspace first.");
+    return c.json(
+      await db
+        .select({ name: user.name, email: user.email, role: membership.role })
+        .from(membership)
+        .innerJoin(user, eq(user.id, membership.userId))
+        .where(eq(membership.workspaceId, ws.id))
+        .orderBy(user.name, user.email),
+    );
+  });
+  app.patch("/api/workspace", async (c) => {
+    const ws = await currentWorkspace(c.get("userId"));
+    if (ws?.role !== "admin")
+      throw new SkillError(403, "Only an admin can rename the workspace.");
+    const { name } = await body(c, api.createWorkspace);
+    await db.update(workspace).set({ name }).where(eq(workspace.id, ws.id));
+    return c.json({ ...ws, name });
   });
   app.post("/api/workspaces", async (c) => {
     const { name } = await body(c, api.createWorkspace);

@@ -1,3 +1,9 @@
+import { PageHeader } from "../components/page-header";
 export function Shared() {
-  return <h1 className="text-lead font-medium">Shared with me</h1>;
+  return (
+    <>
+      <PageHeader>Shared with me</PageHeader>
+      <p className="p-6">Nothing has been shared with you yet.</p>
+    </>
+  );
 }

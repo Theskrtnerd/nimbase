@@ -1,3 +1,4 @@
+import { PageHeader } from "./components/page-header";
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router";
 import { AllSkills } from "./pages/all-skills";
@@ -68,6 +69,7 @@ export function App() {
               </Suspense>
             }
           />
+          <Route path="*" element={<PageHeader>Page not found</PageHeader>} />
           <Route path="/shared" element={<Shared />} />
           <Route path="/people" element={<People />} />
           <Route path="/settings" element={<Settings />} />

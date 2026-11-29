@@ -1,3 +1,4 @@
+import { PageHeader } from "../components/page-header";
 import { useState } from "react";
 import { useNavigate, Link } from "react-router";
 import { skillList } from "../../shared/skills";
@@ -21,14 +22,15 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
   );
   return (
     <>
-      <header className="border-line-soft flex h-12 items-center justify-between border-b px-6">
-        <h1 className="text-lead font-medium">
-          {mine ? "Created by me" : "All skills"}
-        </h1>
-        <Button variant="primary" onClick={() => setEditing(true)}>
-          New skill
-        </Button>
-      </header>
+      <PageHeader
+        actions={
+          <Button variant="primary" onClick={() => setEditing(true)}>
+            New skill
+          </Button>
+        }
+      >
+        {mine ? "Created by me" : "All skills"}
+      </PageHeader>
       <div className="p-6">
         {error ||
           (data && (
@@ -36,16 +38,25 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
               {data.length ? (
                 <Table className="table-fixed">
                   <colgroup>
-                    <col className="w-56" />
+                    <col className="w-56 max-lg:w-44" />
                     <col />
                     <col className="w-20" />
-                    <col className="w-56" />
+                    <col className="w-56 max-lg:hidden" />
                   </colgroup>
                   <thead>
                     <TableHeaderRow>
                       {["Name", "Description", "Version", "Last change"].map(
                         (label) => (
-                          <TableHead key={label}>{label}</TableHead>
+                          <TableHead
+                            key={label}
+                            className={
+                              label === "Last change"
+                                ? "max-lg:hidden"
+                                : undefined
+                            }
+                          >
+                            {label}
+                          </TableHead>
                         ),
                       )}
                     </TableHeaderRow>
@@ -70,7 +81,7 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
                         <TableCell className="font-mono">
                           v{row.version}
                         </TableCell>
-                        <TableCell className="text-label text-ink-faint truncate">
+                        <TableCell className="text-label text-ink-faint truncate max-lg:hidden">
                           {ago(row.createdAt)} ·{" "}
                           {row.authorAgent
                             ? `${row.authorName.trim().split(/\s+/)[0]}'s agent`

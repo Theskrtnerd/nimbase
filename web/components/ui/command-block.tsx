@@ -32,6 +32,7 @@ export function CommandBlock({
       <Button
         variant="bare"
         className="bg-copy-fill text-caption text-code-ink hover:bg-copy-fill h-5.5 font-sans"
+        aria-live="polite"
         onClick={copy}
       >
         {copied ? "Copied" : "Copy"}

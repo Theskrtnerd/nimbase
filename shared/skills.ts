@@ -1,6 +1,7 @@
 import { z } from "zod";
 export const skillName = z
   .string("Add a name.")
+  .min(1, "Add a name.")
   .max(64, "Keep the name within 64 characters.")
   .regex(
     /^[a-z0-9]+(-[a-z0-9]+)*$/,
@@ -42,6 +43,9 @@ export const workspace = createWorkspace.extend({
   id: z.string(),
   role: z.enum(["admin", "member"]),
 });
+export const people = z.array(
+  z.object({ name: z.string(), email: z.email(), role: workspace.shape.role }),
+);
 export const session = z.object({
   user: z
     .object({ id: z.string(), name: z.string(), email: z.email() })

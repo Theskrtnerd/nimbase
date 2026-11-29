@@ -1,5 +1,7 @@
+import { z } from "zod";
+import { SidebarState } from "./page-header";
 import { agents } from "../../shared/skills";
-import { ago, useResource } from "../lib/api";
+import { request, ago, useResource } from "../lib/api";
 import { ConnectDialog } from "./connect-dialog";
 import { AgentLogo } from "./agent-logos";
 import { Account } from "../session";
@@ -42,6 +44,7 @@ export function AppShell() {
   const [connecting, setConnecting] = useState(false);
   const [revision, setRevision] = useState(0);
   const { data } = useResource("agents", agents, revision);
+  const [error, setError] = useState("");
   const { pathname } = useLocation();
   const toggle = (
     <IconButton
@@ -72,13 +75,42 @@ export function AppShell() {
             <SidebarGroup caption="Workspace">{links(workspace)}</SidebarGroup>
             <SidebarGroup caption="Agents">
               {data?.map(({ name, lastUsedAt }) => (
-                <SidebarItem
-                  key={name}
-                  icon={<AgentLogo name={name} />}
-                  meta={ago(lastUsedAt)}
-                >
-                  {name}
-                </SidebarItem>
+                <Menu key={name}>
+                  <MenuTrigger asChild>
+                    <SidebarItem
+                      asChild
+                      icon={<AgentLogo name={name} />}
+                      meta={ago(lastUsedAt)}
+                    >
+                      <Button
+                        variant="bare"
+                        className="w-full justify-start font-normal"
+                      >
+                        {name}
+                      </Button>
+                    </SidebarItem>
+                  </MenuTrigger>
+                  <MenuContent>
+                    <MenuItem
+                      danger
+                      onSelect={async () => {
+                        try {
+                          await request(
+                            "agents/" + encodeURIComponent(name),
+                            z.null(),
+                            "DELETE",
+                          );
+                          setRevision((v) => v + 1);
+                          setError("");
+                        } catch (e) {
+                          setError((e as Error).message);
+                        }
+                      }}
+                    >
+                      Disconnect
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
               ))}
               <SidebarAdd onClick={() => setConnecting(true)}>
                 Connect an agent
@@ -117,16 +149,10 @@ export function AppShell() {
         />
       )}
       <main className="relative min-w-0 flex-1 overflow-auto">
-        {!open && <div className="absolute top-2 left-2">{toggle}</div>}
-        <div className={!open ? "pl-10" : undefined}>
-          {["/people", "/settings", "/shared"].includes(pathname) ? (
-            <header className="border-line-soft flex h-12 items-center border-b px-6">
-              <Outlet />
-            </header>
-          ) : (
-            <Outlet />
-          )}
-        </div>
+        <SidebarState.Provider value={{ open, expand: () => setOpen(true) }}>
+          <Outlet />
+        </SidebarState.Provider>
+        {error && <p role="alert">{error}</p>}
       </main>
     </div>
   );
