@@ -137,3 +137,29 @@ test("creates the first skill, reads markdown and switches files", async () => {
   await user.click(screen.getByRole("button", { name: "example.txt" }));
   expect(screen.getByText("Meeting agenda")).toBeTruthy();
 });
+test("consent identifies the client, workspace and return host", async () => {
+  const { App } = await import("../../web/app");
+  vi.stubGlobal("fetch", async (path: string) =>
+    Response.json(
+      path === "/api/session"
+        ? session
+        : { name: "Claude Code", host: "localhost:9911" },
+    ),
+  );
+  render(
+    <MemoryRouter initialEntries={["/consent"]}>
+      <App />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Connect Claude Code" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Claude Code will be able to read and change your skills in Brackenmoor.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("Return to localhost:9911")).toBeTruthy();
+  for (const name of ["Allow", "Cancel"])
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+});

@@ -33,8 +33,11 @@ function Detail({ name }: { name: string }) {
             <h1 className="text-title font-mono font-semibold">{name}</h1>
             <p>{data.description}</p>
             <p className="text-label text-ink-faint">
-              v{data.version} · {data.authorAgent ?? data.authorName} ·{" "}
-              {ago(data.createdAt)}
+              v{data.version} ·{" "}
+              {data.authorAgent
+                ? `${data.authorName.trim().split(/\s+/)[0]}'s agent`
+                : data.authorName}{" "}
+              · {ago(data.createdAt)}
             </p>
           </div>
           <Button onClick={() => setEditing(true)}>Edit</Button>

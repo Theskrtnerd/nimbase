@@ -1,3 +1,4 @@
+import { randomBytes, createHash } from "node:crypto";
 import { env } from "../server/env.js";
 import { devAuthEnabled } from "../server/dev-sign-in.js";
 import { beforeAll, afterAll, expect, test } from "vitest";
@@ -5,7 +6,13 @@ import { makeSignature } from "better-auth/crypto";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/auth.js";
 import { connect, migrate } from "../server/db/client.js";
-import { blob, skillVersion } from "../server/db/schema.js";
+import {
+  agentFeedback,
+  oauthAccessToken,
+  oauthRefreshToken,
+  blob,
+  skillVersion,
+} from "../server/db/schema.js";
 import { saveSkill, readSkill } from "../server/skills.js";
 import * as api from "../shared/skills.js";
 const db = connect("", "memory://");
@@ -29,6 +36,7 @@ async function person(name: string, email: string) {
     "." +
     (await makeSignature(session.token, ctx.secret));
   return {
+    cookie,
     userId: user.id,
     request: (path: string, method = "GET", body?: unknown) =>
       app.request("/api/" + path, {
@@ -221,4 +229,233 @@ test("guards request origin and reuses the sample identity with a session cookie
   } finally {
     if (local.kind === "pglite") await local.client.$client.close();
   }
+});
+async function connection(send: typeof fetch, cookie: string) {
+  const origin = "http://localhost:5173";
+  const resource = origin + "/mcp";
+  const get = async (path: string, init?: RequestInit) =>
+    send(new URL(path, origin), { redirect: "manual", ...init });
+  const json = async (response: Response) => {
+    const value = await response.json();
+    if (!response.ok) throw new Error(JSON.stringify(value));
+    return value;
+  };
+  const metadata = await json(
+    await get("/.well-known/oauth-protected-resource/mcp"),
+  );
+  expect(metadata.resource).toBe(resource);
+  const discovery = await json(
+    await get("/.well-known/oauth-authorization-server/api/auth"),
+  );
+  const callback = "http://127.0.0.1:9843/callback";
+  const client = await json(
+    await get(discovery.registration_endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "Claude Code",
+        redirect_uris: [callback],
+        token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+      }),
+    }),
+  );
+  const verifier = randomBytes(48).toString("base64url");
+  const authUrl = new URL(discovery.authorization_endpoint);
+  authUrl.search = new URLSearchParams({
+    client_id: client.client_id,
+    redirect_uri: callback,
+    response_type: "code",
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    scope: "offline_access",
+    resource,
+    state: "test",
+  }).toString();
+  const start = await get(authUrl.href, {
+    headers: { cookie, accept: "text/html" },
+  });
+  const consent = new URL(start.headers.get("location") ?? "", origin);
+  expect(consent.pathname).toBe("/consent");
+  const decision = await json(
+    await get("/api/auth/oauth2/consent", {
+      method: "POST",
+      headers: { cookie, origin, "content-type": "application/json" },
+      body: JSON.stringify({
+        oauth_query: consent.search.slice(1),
+        accept: true,
+      }),
+    }),
+  );
+  const code = new URL(decision.url).searchParams.get("code");
+  if (!code) throw new Error("Missing authorization code");
+  const exchange = async (params: Record<string, string>) =>
+    json(
+      await get(discovery.token_endpoint, {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: client.client_id,
+          resource,
+          ...params,
+        }),
+      }),
+    );
+  const tokens = await exchange({
+    grant_type: "authorization_code",
+    redirect_uri: callback,
+    code,
+    code_verifier: verifier,
+  });
+  const renewed = await exchange({
+    grant_type: "refresh_token",
+    refresh_token: tokens.refresh_token,
+  });
+  expect(
+    new URL(
+      (
+        await get(authUrl.href, { headers: { cookie, accept: "text/html" } })
+      ).headers.get("location") ?? "",
+      origin,
+    ).pathname,
+  ).toBe("/consent");
+  for (const [table, raw] of [
+    [oauthAccessToken, renewed.access_token],
+    [oauthRefreshToken, renewed.refresh_token],
+  ] as const) {
+    const stored = await db.client.select({ token: table.token }).from(table);
+    expect(stored.map((row) => row.token)).toContain(
+      createHash("sha256").update(raw).digest("hex"),
+    );
+    expect(stored.map((row) => row.token)).not.toContain(raw);
+  }
+  return {
+    token: String(renewed.access_token),
+    revoke: () =>
+      get(discovery.revocation_endpoint, {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: client.client_id,
+          token: renewed.access_token,
+          token_type_hint: "access_token",
+        }),
+      }),
+  };
+}
+
+test("registers, authorizes and refreshes a workspace-scoped connector", async () => {
+  const challenge = await app.request("/mcp", { method: "POST" });
+  expect(challenge.status).toBe(401);
+  expect(challenge.headers.get("www-authenticate")).toContain(
+    "/.well-known/oauth-protected-resource/mcp",
+  );
+  for (const path of [
+    "oauth-protected-resource",
+    "oauth-authorization-server",
+    "openid-configuration",
+    "openid-configuration/api/auth",
+  ])
+    expect((await app.request("/.well-known/" + path)).status).toBe(200);
+  const owner = await person("Callum Fraser", "connector@brackenmoor.example");
+  const other = await person("Hannah Lindqvist", "other@brackenmoor.example");
+  const send: typeof fetch = async (input, init) =>
+    app.fetch(new Request(input, init));
+  const { token, revoke } = await connection(send, owner.cookie);
+  async function rpc(method: string, params: unknown) {
+    const r = await app.request("/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    expect(r.status).toBe(200);
+    return (await r.json()).result;
+  }
+  const call = (name: string, args = {}) =>
+    rpc("tools/call", { name, arguments: args });
+  expect(
+    (await rpc("tools/list", {})).tools
+      .map((t: { name: string }) => t.name)
+      .sort(),
+  ).toEqual([
+    "find_skills",
+    "get_guide",
+    "report_issue",
+    "save_skill",
+    "use_skill",
+  ]);
+  expect((await call("get_guide")).isError).toBe(true);
+  await owner.request("workspaces", "POST", { name: "Brackenmoor" });
+  await other.request("workspaces", "POST", { name: "Brackenmoor" });
+  await other.request("skills", "POST", {
+    name: "private",
+    description: "Private",
+    instructions: "Private",
+  });
+  expect((await call("use_skill", { name: "private" })).isError).toBe(true);
+  expect((await call("get_guide")).content[0].text).toContain("# Nimbase");
+  expect((await call("find_skills")).content[0].text).toBe("No skills found.");
+  const input = {
+    name: "draft",
+    description: "Prepare notes",
+    instructions: "Write notes.",
+    message: "Create draft",
+    files: [
+      { path: "a", content: "A" },
+      { path: "b", content: "B" },
+    ],
+  };
+  expect((await call("save_skill", input)).content[0].text).toContain("v1");
+  expect(
+    (await call("save_skill", { ...input, files: [], delete_files: ["a"] }))
+      .content[0].text,
+  ).toContain("v2");
+  expect((await call("save_skill", { ...input, message: "" })).isError).toBe(
+    true,
+  );
+  expect(
+    (await call("find_skills", { query: "NOTES Draf" })).content[0].text,
+  ).toContain("v2");
+  expect((await call("use_skill", { name: "draft" })).content[0].text).toBe(
+    "Write notes.\n\nOther files, read with use_skill and file:\n- b",
+  );
+  expect(
+    (await call("use_skill", { name: "draft", file: "b" })).content[0].text,
+  ).toBe("B");
+  expect((await call("use_skill", { name: "draft", file: "a" })).isError).toBe(
+    true,
+  );
+  expect(
+    (await call("report_issue", { what_happened: "Missing example" }))
+      .content[0].text,
+  ).toContain("Thanks");
+  expect((await call("report_issue", { what_happened: "" })).isError).toBe(
+    true,
+  );
+  expect(await (await owner.request("skills")).json()).toMatchObject([
+    { authorAgent: "Claude Code", authorName: "Callum Fraser" },
+  ]);
+  expect(await (await owner.request("agents")).json()).toMatchObject([
+    { name: "Claude Code" },
+  ]);
+  expect(await db.client.select().from(agentFeedback)).toMatchObject([
+    {
+      userId: owner.userId,
+      agentName: "Claude Code",
+      whatHappened: "Missing example",
+    },
+  ]);
+  expect(await (await other.request("agents")).json()).toEqual([]);
+  expect((await revoke()).status).toBe(200);
+  expect(
+    (
+      await app.request("/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token },
+      })
+    ).status,
+  ).toBe(401);
 });

@@ -1,6 +1,8 @@
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
-import { eq, sql } from "drizzle-orm";
+import { connectorRoutes } from "./mcp/routes.js";
+import { agentConnection } from "./db/schema.js";
+import { desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Health } from "../shared/health.js";
 import * as api from "../shared/skills.js";
@@ -46,6 +48,7 @@ export function createApp(database: Database, auth = createAuth(database)) {
     await db.execute(sql`select 1`);
     return c.json({ ok: true, database: database.kind } satisfies Health);
   });
+  app.route("/", connectorRoutes(database, auth, currentWorkspace));
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
   app.get("/api/session", async (c) => {
     const login = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -65,6 +68,21 @@ export function createApp(database: Database, auth = createAuth(database)) {
     if (!login) return c.json({ message: "Sign in first." }, 401);
     c.set("userId", login.user.id);
     await next();
+  });
+  app.get("/api/agents", async (c) => {
+    const rows = await db
+      .select({
+        name: agentConnection.name,
+        lastUsedAt: agentConnection.lastUsedAt,
+      })
+      .from(agentConnection)
+      .where(eq(agentConnection.userId, c.get("userId")))
+      .orderBy(desc(agentConnection.lastUsedAt));
+    return c.json(
+      api.agents.parse(
+        rows.map((r) => ({ ...r, lastUsedAt: r.lastUsedAt.toISOString() })),
+      ),
+    );
   });
   app.post("/api/workspaces", async (c) => {
     const { name } = await body(c, api.createWorkspace);

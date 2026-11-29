@@ -3,6 +3,7 @@ import { Routes, Route } from "react-router";
 import { AllSkills } from "./pages/all-skills";
 import { AppShell } from "./components/app-shell";
 
+import { Consent, ResumeAuthorization } from "./pages/consent";
 import { SessionGate } from "./session";
 import { Shared } from "./pages/shared";
 import { People } from "./pages/people";
@@ -54,6 +55,8 @@ export function App() {
         />
       )}
       <Route element={<SessionGate />}>
+        <Route path="/consent" element={<Consent />} />
+        <Route path="/login" element={<ResumeAuthorization />} />
         <Route element={<AppShell />}>
           <Route path="/" element={<AllSkills />} />
           <Route path="/created" element={<AllSkills key="created" mine />} />

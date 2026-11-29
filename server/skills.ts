@@ -142,6 +142,7 @@ export async function listSkills(db: Db, a: Access, mine: boolean) {
   );
 }
 type Save =
+  | { kind: "agent"; input: z.infer<typeof api.agentSave> }
   | { kind: "create"; input: z.infer<typeof api.createSkill> }
   | { kind: "update"; input: z.infer<typeof api.updateSkill> }
   | { kind: "files"; files: File[]; message: string };
@@ -154,11 +155,12 @@ export async function saveSkill(
 ) {
   return db.transaction(async (tx) => {
     const scope = await access(tx, a);
-    let files: File[];
-    let skillId: string;
+    let files: File[] = [];
+    let skillId: string | undefined;
     let number = 1;
     let message = "Create skill";
-    if (change.kind === "create") {
+    if (change.kind === "create" || change.kind === "agent") {
+      if (change.kind === "agent") message = change.input.message;
       const input = api.createSkill.parse(change.input);
       files = [
         document(input.name, input.description, input.instructions),
@@ -170,9 +172,11 @@ export async function saveSkill(
         .values({ ...fields, createdBy: a.userId, workspaceId: a.workspaceId })
         .onConflictDoNothing()
         .returning();
-      if (!created) throw new SkillError(409, "Choose another skill name.");
-      skillId = created.id;
-    } else {
+      if (!created && change.kind === "create")
+        throw new SkillError(409, "Choose another skill name.");
+      if (created) skillId = created.id;
+    }
+    if (!skillId) {
       const [existing] = await tx
         .select()
         .from(skill)
@@ -181,21 +185,29 @@ export async function saveSkill(
       if (!existing) throw new SkillError(404, "Skill not found.");
       skillId = existing.id;
       const live = await detail(tx, scope, name);
-      if (change.kind === "update") {
+      if (change.kind === "update" || change.kind === "agent") {
         const input = api.updateSkill.parse(change.input);
+        const added = change.kind === "agent" ? (change.input.files ?? []) : [];
+        const replaced = new Set([
+          "SKILL.md",
+          ...added.map((file) => file.path),
+          ...(change.kind === "agent" ? (change.input.delete_files ?? []) : []),
+        ]);
         files = [
           document(name, input.description, input.instructions),
-          ...live.files.filter((f) => f.path !== "SKILL.md"),
+          ...live.files.filter((file) => !replaced.has(file.path)),
+          ...added,
         ];
         message = input.message?.trim() || "Update SKILL.md";
-      } else {
+      } else if (change.kind === "files") {
         files = change.files;
         message = change.message.trim();
-      }
+      } else throw new SkillError(409, "Choose another skill name.");
       if (!message || /[\r\n\u2028\u2029\0]/u.test(message))
         throw new SkillError(400, "Use a one-line version message.");
       const fields = validate(name, files);
       if (
+        change.kind !== "agent" &&
         files.length === live.files.length &&
         files.every((f) =>
           live.files.some(

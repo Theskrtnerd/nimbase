@@ -114,7 +114,13 @@ export function SessionGate() {
                     "auth/sign-in/social",
                     z.object({ url: z.url() }),
                     "POST",
-                    { provider, callbackURL: "/" },
+                    {
+                      provider,
+                      callbackURL:
+                        location.pathname === "/login"
+                          ? "/login" + location.search
+                          : "/",
+                    },
                   );
                   window.location.assign(url);
                 })

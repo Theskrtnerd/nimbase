@@ -64,7 +64,9 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
                         </TableCell>
                         <TableCell className="text-label text-ink-faint">
                           {ago(row.createdAt)} ·{" "}
-                          {row.authorAgent ?? row.authorName}
+                          {row.authorAgent
+                            ? `${row.authorName.trim().split(/\s+/)[0]}'s agent`
+                            : row.authorName}
                         </TableCell>
                       </TableRow>
                     ))}

@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => ({
   resolve: { alias: { "@": fileURLToPath(new URL("./web", import.meta.url)) } },
   server: {
     proxy: {
-      "/api": `http://127.0.0.1:${process.env.PORT ?? loadEnv(mode, ".", "PORT").PORT ?? 4000}`,
+      "^/(api(?:/|$)|mcp$|\\.well-known/)": `http://127.0.0.1:${process.env.PORT ?? loadEnv(mode, ".", "PORT").PORT ?? 4000}`,
     },
   },
   build: { outDir: "../dist/web", emptyOutDir: true },

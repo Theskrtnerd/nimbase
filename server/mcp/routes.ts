@@ -1,0 +1,152 @@
+import { Hono } from "hono";
+import { eq, sql } from "drizzle-orm";
+import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
+import { z } from "zod";
+import type { createAuth } from "../auth.js";
+import type { Database } from "../db/client.js";
+import { agentConnection, oauthClient } from "../db/schema.js";
+import { SkillError } from "../skills.js";
+import { handleMcp } from "./server.js";
+export function connectorRoutes(
+  database: Database,
+  auth: ReturnType<typeof createAuth>,
+  currentWorkspace: (userId: string) => Promise<{ id: string } | null>,
+) {
+  const app = new Hono();
+  const db = database.client;
+  async function pending(query: string, headers: Headers) {
+    if (!(await verifyOAuthQueryParams(query, auth.options.secret)))
+      return false;
+    const session = await auth.api.getSession({ headers });
+    return (
+      !!session &&
+      new URLSearchParams(query).get("ba_pl") === session.session.id
+    );
+  }
+  const origin = new URL(auth.options.baseURL).origin;
+  for (const doc of [
+    "oauth-authorization-server",
+    "openid-configuration",
+    "oauth-protected-resource",
+  ]) {
+    const resource = doc === "oauth-protected-resource";
+    for (const suffix of ["", resource ? "/mcp" : "/api/auth"]) {
+      app.get("/.well-known/" + doc + suffix, (c) =>
+        auth.handler(
+          new Request(
+            origin +
+              (resource
+                ? "/.well-known/" + doc + "/mcp"
+                : "/api/auth/.well-known/" + doc),
+            { headers: c.req.raw.headers },
+          ),
+        ),
+      );
+    }
+  }
+  app.on(
+    ["GET", "POST"],
+    ["/api/auth/oauth2/authorize", "/api/auth/oauth2/authorize/"],
+    async (c) => {
+      const request = c.req.raw;
+      const url = new URL(request.url);
+      url.pathname = "/api/auth/oauth2/authorize";
+      const post = request.method === "POST";
+      if (
+        post &&
+        !request.headers
+          .get("content-type")
+          ?.startsWith("application/x-www-form-urlencoded")
+      )
+        return c.body(null, 415);
+      const params = post
+        ? new URLSearchParams(await request.text())
+        : url.searchParams;
+      const prompts = new Set(
+        (params.get("prompt") ?? "").split(/\s+/).filter(Boolean),
+      );
+      prompts.delete("none");
+      prompts.add("consent");
+      params.set("prompt", [...prompts].join(" "));
+      return auth.handler(
+        new Request(url, {
+          method: request.method,
+          headers: request.headers,
+          body: post ? params : undefined,
+        }),
+      );
+    },
+  );
+  app.all("/mcp", async (c) => {
+    const identity = await auth.api.connectorIdentity({
+      headers: c.req.raw.headers,
+    });
+    const [client] = identity
+      ? await db
+          .select()
+          .from(oauthClient)
+          .where(eq(oauthClient.clientId, identity.clientId))
+      : [];
+    if (!identity || !client || client.disabled) {
+      c.header(
+        "WWW-Authenticate",
+        'Bearer resource_metadata="' +
+          origin +
+          '/.well-known/oauth-protected-resource/mcp"',
+      );
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    if (c.req.header("origin") && c.req.header("origin") !== origin)
+      return c.body(null, 403);
+    const name = client.name ?? "Unknown client";
+    await db
+      .insert(agentConnection)
+      .values({ ...identity, name })
+      .onConflictDoUpdate({
+        target: [agentConnection.userId, agentConnection.clientId],
+        set: { name, lastUsedAt: sql`now()` },
+      });
+    const ws = await currentWorkspace(identity.userId);
+    return handleMcp(
+      c.req.raw,
+      db,
+      ws ? { userId: identity.userId, workspaceId: ws.id } : null,
+      name,
+      origin,
+    );
+  });
+  app.get("/api/consent", async (c) => {
+    const query = new URL(c.req.url).searchParams.toString();
+    if (!(await pending(query, c.req.raw.headers)))
+      throw new SkillError(400, "Invalid authorization request.");
+    const params = new URLSearchParams(query);
+    const [client] = await db
+      .select()
+      .from(oauthClient)
+      .where(eq(oauthClient.clientId, params.get("client_id") ?? ""));
+    const uri = params.get("redirect_uri");
+    if (!uri || !client || client.disabled)
+      throw new SkillError(400, "Invalid authorization request.");
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      name: client.name ?? "Unknown client",
+      host: new URL(uri).host,
+    });
+  });
+  app.post("/api/auth/oauth2/consent", async (c) => {
+    if (c.req.header("origin") !== origin) return c.body(null, 403);
+    const body = z.object({ oauth_query: z.string() }).safeParse(
+      await c.req.raw
+        .clone()
+        .json()
+        .catch(() => null),
+    );
+    if (
+      !body.success ||
+      !(await pending(body.data.oauth_query, c.req.raw.headers))
+    )
+      throw new SkillError(400, "Invalid authorization request.");
+    return auth.handler(c.req.raw);
+  });
+  return app;
+}

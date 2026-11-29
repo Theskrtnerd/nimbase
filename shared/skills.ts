@@ -51,3 +51,16 @@ export const session = z.object({
   providers: z.array(z.enum(["github", "google"])),
 });
 export const errorResponse = z.object({ message: z.string() });
+
+export const agentSave = createSkill.extend({
+  delete_files: z.array(z.string()).optional(),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .regex(/^[^\r\n\u2028\u2029\0]+$/u, "Use a one-line version message."),
+});
+export const agents = z.array(
+  z.object({ name: z.string(), lastUsedAt: z.iso.datetime() }),
+);
+export const consentDetails = z.object({ name: z.string(), host: z.string() });
