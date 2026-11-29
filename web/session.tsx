@@ -1,8 +1,9 @@
 import { createContext, useEffect, useRef, useState } from "react";
-import { Outlet } from "react-router";
+import { useParams, useNavigate, Outlet } from "react-router";
 import { z } from "zod";
 import * as api from "../shared/skills";
-import { request } from "./lib/api";
+import { useAction } from "./lib/action";
+import { useResource, request } from "./lib/api";
 import { Card } from "./components/ui/card";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -12,15 +13,47 @@ export const Account = createContext<{
   setWorkspace: (workspace: NonNullable<Session["workspace"]>) => void;
   signOut: () => void;
 } | null>(null);
-export function SessionGate() {
+export function JoinGate() {
+  const { token } = useParams();
+  return <Join key={token} token={token!} />;
+}
+function Join({ token }: { token: string }) {
+  const path = "invites/" + encodeURIComponent(token);
+  const { data, error } = useResource(path, api.invitePreview);
+  if (error)
+    return (
+      <main className="grid min-h-dvh place-items-center">
+        <Card className="grid w-80 gap-4 p-6">
+          <p role="alert">
+            {error === "Invite not found."
+              ? "This invite link is no longer valid."
+              : error}
+          </p>
+        </Card>
+      </main>
+    );
+  return data ? (
+    <SessionGate
+      join={{
+        path,
+        name: data.workspace,
+        callback: "/join/" + encodeURIComponent(token),
+      }}
+    />
+  ) : null;
+}
+export function SessionGate({
+  join,
+}: { join?: { path: string; name: string; callback: string } } = {}) {
+  const navigate = useNavigate();
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { busy, error: actionError, run: act } = useAction();
   const initial = useRef<Promise<Session> | null>(null);
   useEffect(() => {
     let active = true;
     initial.current ??= request("session", api.session).then(async (s) => {
-      if (!s.user && s.devSignIn) {
+      if (!join && !s.user && s.devSignIn) {
         await request(
           "auth/dev/sign-in",
           z.object({ id: z.string(), email: z.email() }),
@@ -41,18 +74,7 @@ export function SessionGate() {
     return () => {
       active = false;
     };
-  }, []);
-  async function act(action: () => Promise<void>) {
-    setBusy(true);
-    setError("");
-    try {
-      await action();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+  }, [join]);
   const signOut = () =>
     act(async () => {
       await request(
@@ -63,7 +85,7 @@ export function SessionGate() {
       );
       setSession(await request("session", api.session));
     });
-  if (session?.user && session.workspace)
+  if (!join && session?.user && session.workspace)
     return (
       <Account.Provider
         value={{
@@ -72,7 +94,7 @@ export function SessionGate() {
           setWorkspace: (workspace) => setSession({ ...session, workspace }),
         }}
       >
-        {error && <p role="alert">{error}</p>}
+        {(error || actionError) && <p role="alert">{error || actionError}</p>}
         <Outlet />
       </Account.Provider>
     );
@@ -82,9 +104,26 @@ export function SessionGate() {
       <Card className="grid w-80 gap-4 p-6">
         <img alt="Nimbase" src="/mark.svg" className="size-6" />
         <h1 className="text-title font-semibold">
-          {session.user ? "Name your workspace" : "Sign in to Nimbase"}
+          {join
+            ? "Join " + join.name
+            : session.user
+              ? "Name your workspace"
+              : "Sign in to Nimbase"}
         </h1>
-        {session.user ? (
+        {join && session.user ? (
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() =>
+              act(async () => {
+                await request(join.path + "/accept", api.workspace, "POST");
+                navigate("/", { replace: true });
+              })
+            }
+          >
+            Join
+          </Button>
+        ) : session.user ? (
           <form
             className="grid gap-4"
             onSubmit={(e) => {
@@ -130,8 +169,9 @@ export function SessionGate() {
                     "POST",
                     {
                       provider,
-                      callbackURL:
-                        location.pathname === "/login"
+                      callbackURL: join
+                        ? join.callback
+                        : location.pathname === "/login"
                           ? "/login" + location.search
                           : "/",
                     },
@@ -164,9 +204,11 @@ export function SessionGate() {
             Continue as sample user
           </Button>
         )}
-        {error && (
+        {(error || actionError) && (
           <p role="alert" className="text-danger">
-            {error}
+            {actionError === "Invite not found." && join
+              ? "This invite link is no longer valid."
+              : actionError || error}
           </p>
         )}
       </Card>

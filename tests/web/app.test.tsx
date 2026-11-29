@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 afterEach(() => {
@@ -262,7 +262,9 @@ test("disconnects an agent from its sidebar menu", async () => {
     "/api/agents/Claude%20Code",
     expect.objectContaining({ method: "DELETE" }),
   );
-  expect(screen.queryByRole("button", { name: /Claude Code/ })).toBeNull();
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /Claude Code/ })).toBeNull(),
+  );
 });
 
 test("account menu shows the identity and actions in order and opens Settings", async () => {

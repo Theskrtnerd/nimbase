@@ -5,8 +5,8 @@ import { AllSkills } from "./pages/all-skills";
 import { AppShell } from "./components/app-shell";
 
 import { Consent, ResumeAuthorization } from "./pages/consent";
-import { SessionGate } from "./session";
-import { Shared } from "./pages/shared";
+import { JoinGate, SessionGate } from "./session";
+
 import { People } from "./pages/people";
 import { Settings } from "./pages/settings";
 const Skill = lazy(() => import("./pages/skill"));
@@ -55,6 +55,7 @@ export function App() {
           }
         />
       )}
+      <Route path="/join/:token" element={<JoinGate />} />
       <Route element={<SessionGate />}>
         <Route path="/consent" element={<Consent />} />
         <Route path="/login" element={<ResumeAuthorization />} />
@@ -70,7 +71,7 @@ export function App() {
             }
           />
           <Route path="*" element={<PageHeader>Page not found</PageHeader>} />
-          <Route path="/shared" element={<Shared />} />
+          <Route path="/shared" element={<AllSkills key="shared" shared />} />
           <Route path="/people" element={<People />} />
           <Route path="/settings" element={<Settings />} />
         </Route>

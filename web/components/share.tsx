@@ -1,0 +1,180 @@
+import { useContext, useState } from "react";
+import { useNavigate } from "react-router";
+import { z } from "zod";
+import { people, teams, skillAccess } from "../../shared/skills";
+import { Account } from "../session";
+import { useResource, request } from "../lib/api";
+import { useAction } from "../lib/action";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { ListRow } from "./ui/list-row";
+import { Dialog, DialogContent, DialogFooter } from "./ui/dialog";
+import {
+  Menu,
+  MenuTrigger,
+  MenuContent,
+  MenuCheckboxItem,
+  MenuSeparator,
+  MenuItem,
+} from "./ui/menu";
+type Access = z.infer<typeof skillAccess>;
+type Grant = Access["grants"][number];
+export function grantName(g: Grant) {
+  return g.kind === "workspace" ? "Everyone at " + g.name : g.name;
+}
+export function Share({
+  name,
+  access,
+  update,
+  close,
+}: {
+  name: string;
+  access: Access;
+  update: (a: Access) => void;
+  close: () => void;
+}) {
+  const navigate = useNavigate();
+  const workspace = useContext(Account)!.session.workspace!;
+  const members = useResource("people", people);
+  const groups = useResource("teams", teams);
+  const [query, search] = useState("");
+  const action = useAction();
+  const subjects: Omit<Grant, "level">[] = [
+    {
+      id: workspace.id,
+      kind: "workspace",
+      name: workspace.name,
+      detail: "Workspace",
+    },
+    ...(members.data ?? []).flatMap((p) =>
+      p.id
+        ? [{ id: p.id, kind: "user" as const, name: p.name, detail: p.email }]
+        : [],
+    ),
+    ...(groups.data ?? []).map((t) => ({
+      id: t.id,
+      kind: "team" as const,
+      name: t.name,
+      detail: "Team",
+    })),
+  ];
+  const matches = subjects
+    .filter(
+      (s) =>
+        !access.grants.some((g) => g.id === s.id && g.kind === s.kind) &&
+        (
+          (s.kind === "workspace" ? "Everyone at " : "") +
+          s.name +
+          " " +
+          s.detail
+        )
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .slice(0, 6);
+  function save(grants: Grant[]) {
+    return action.run(async () => {
+      const next = await request(
+        "skills/" + name + "/access",
+        skillAccess.nullable(),
+        "PUT",
+        {
+          grants: grants.map(({ kind, id, level }) => ({ kind, id, level })),
+        },
+      );
+      if (!next) {
+        navigate("/");
+        return;
+      }
+      update(next);
+      if (!next.canChangeAccess) close();
+      search("");
+    });
+  }
+  const error = action.error || members.error || groups.error;
+  return (
+    <Dialog
+      open
+      onOpenChange={() => {
+        if (!action.busy) close();
+      }}
+    >
+      <DialogContent title={"Share " + name}>
+        <Input
+          placeholder="Add a person or team"
+          aria-label="Add a person or team"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        {query.trim() && (
+          <div className="grid">
+            {matches.map((s) => (
+              <Button
+                disabled={action.busy}
+                variant="bare"
+                className="justify-start"
+                key={s.kind + s.id}
+                onClick={() => save([...access.grants, { ...s, level: "use" }])}
+              >
+                {s.kind === "workspace" ? "Everyone at " : ""}
+                {s.name}
+              </Button>
+            ))}
+          </div>
+        )}
+        <div className="-mx-2 max-h-64 overflow-auto">
+          {access.grants.map((g) => (
+            <ListRow
+              key={g.kind + g.id}
+              title={grantName(g)}
+              meta={g.detail}
+              trailing={
+                <Menu>
+                  <MenuTrigger disabled={action.busy}>
+                    Can {g.level}
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {(["use", "edit"] as const).map((level) => (
+                      <MenuCheckboxItem
+                        key={level}
+                        checked={g.level === level}
+                        onSelect={() =>
+                          save(
+                            access.grants.map((other) =>
+                              other === g ? { ...g, level } : other,
+                            ),
+                          )
+                        }
+                      >
+                        Can {level}
+                      </MenuCheckboxItem>
+                    ))}
+                    <MenuSeparator />
+                    <MenuItem
+                      danger
+                      onSelect={() =>
+                        save(access.grants.filter((other) => other !== g))
+                      }
+                    >
+                      Remove access
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              }
+            />
+          ))}
+        </div>
+        {error && (
+          <p role="alert" className="text-danger">
+            {error}
+          </p>
+        )}
+        <DialogFooter className="justify-end">
+          <Button disabled={action.busy} onClick={close}>
+            Done
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

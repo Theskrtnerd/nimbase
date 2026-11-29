@@ -13,23 +13,31 @@ import {
   TableCell,
 } from "../components/ui/table";
 import { SkillEditor } from "../components/skill-editor";
-export function AllSkills({ mine = false }: { mine?: boolean }) {
+export function AllSkills({
+  mine = false,
+  shared = false,
+}: {
+  shared?: boolean;
+  mine?: boolean;
+}) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const { data, error } = useResource(
-    mine ? "skills?created=me" : "skills",
+    shared ? "skills?shared=me" : mine ? "skills?created=me" : "skills",
     skillList,
   );
   return (
     <>
       <PageHeader
         actions={
-          <Button variant="primary" onClick={() => setEditing(true)}>
-            New skill
-          </Button>
+          !shared && (
+            <Button variant="primary" onClick={() => setEditing(true)}>
+              New skill
+            </Button>
+          )
         }
       >
-        {mine ? "Created by me" : "All skills"}
+        {shared ? "Shared with me" : mine ? "Created by me" : "All skills"}
       </PageHeader>
       <div className="p-6">
         {error ||
@@ -40,25 +48,30 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
                   <colgroup>
                     <col className="w-56 max-lg:w-44" />
                     <col />
+                    <col className="w-40 max-lg:hidden" />
                     <col className="w-20" />
                     <col className="w-56 max-lg:hidden" />
                   </colgroup>
                   <thead>
                     <TableHeaderRow>
-                      {["Name", "Description", "Version", "Last change"].map(
-                        (label) => (
-                          <TableHead
-                            key={label}
-                            className={
-                              label === "Last change"
-                                ? "max-lg:hidden"
-                                : undefined
-                            }
-                          >
-                            {label}
-                          </TableHead>
-                        ),
-                      )}
+                      {[
+                        "Name",
+                        "Description",
+                        "Shared with",
+                        "Version",
+                        "Last change",
+                      ].map((label) => (
+                        <TableHead
+                          key={label}
+                          className={
+                            label === "Last change" || label === "Shared with"
+                              ? "max-lg:hidden"
+                              : undefined
+                          }
+                        >
+                          {label}
+                        </TableHead>
+                      ))}
                     </TableHeaderRow>
                   </thead>
                   <tbody>
@@ -78,6 +91,24 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
                         <TableCell className="truncate">
                           {row.description}
                         </TableCell>
+                        <TableCell className="max-lg:hidden">
+                          {row.sharedWith?.workspace
+                            ? "Everyone"
+                            : [
+                                row.sharedWith?.teams &&
+                                  row.sharedWith.teams +
+                                    (row.sharedWith.teams === 1
+                                      ? " team"
+                                      : " teams"),
+                                row.sharedWith?.people &&
+                                  row.sharedWith.people +
+                                    (row.sharedWith.people === 1
+                                      ? " person"
+                                      : " people"),
+                              ]
+                                .filter(Boolean)
+                                .join(", ") || "Only you"}
+                        </TableCell>
                         <TableCell className="font-mono">
                           v{row.version}
                         </TableCell>
@@ -92,7 +123,11 @@ export function AllSkills({ mine = false }: { mine?: boolean }) {
                   </tbody>
                 </Table>
               ) : (
-                <p className="p-3">No skills yet.</p>
+                <p className="p-3">
+                  {shared
+                    ? "Nothing has been shared with you yet."
+                    : "No skills yet."}
+                </p>
               )}
             </Card>
           ))}
