@@ -17,10 +17,10 @@ Where the product and the infrastructure stand.
 
 ## Connector
 
-- One connector serves every agent: a remote MCP server with OAuth.
+- One connector serves every agent: a remote MCP server with OAuth, at `/mcp` on the app's address.
 - The web app has a connect step for each agent.
 - First tools: guide, find, use and save. History, restore and share follow.
-- Agents load the guide before any other tool.
+- The connector's opening instructions tell an agent to look for a skill before it starts a task, and to read the guide before it saves one.
 - Every call carries the agent's name, so each change shows who made it.
 - A feedback tool lets agents report where the connector fails.
 - A small plugin per app adds the connector and one built-in skill.
@@ -52,6 +52,8 @@ Where the product and the infrastructure stand.
 - Checks: TypeScript, ESLint, Prettier and Vitest, run by `pnpm check`.
 - Address: `skills.nimbase.ai`, with the API under `/api`.
 - One hosted version, kept self-hostable.
+- Hosting: Vercel for the app and Neon for Postgres.
+- On a laptop, `NIMBASE_AUTH_DISABLED=true` signs in a sample user without OAuth keys. It works only on localhost and never in production.
 - CI runs only when started by hand.
 
 ## Open source
