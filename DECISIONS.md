@@ -29,7 +29,18 @@ Where the product and the infrastructure stand.
 - Tools: guide, find, use, save, history, restore, share and report an issue.
 - The connector's opening instructions tell an agent to look for a skill before it starts a task, and name the skills the person can use.
 - Every call carries the agent's name, so each change shows who made it.
-- A small plugin per app adds the connector and one built-in skill.
+- One plugin serves Claude Code, Cursor and Codex. It adds the connector and one built-in skill.
+- Claude gets a link that opens its connector form filled in.
+
+## CLI
+
+- `nimbase` keeps a laptop's skill folders in step with the registry, for coding agents that read skills as files.
+- Commands: login, logout, status, sync and publish.
+- Skills are written to `~/.agents/skills` and linked into `~/.claude/skills`.
+- Sync shows what will change and waits for Enter. It never overwrites a local edit.
+- Publish sends a local skill up as a new version. If the team's copy changed since the last sync, it stops unless forced.
+- Deleting a local folder and syncing takes the team's copy.
+- The CLI signs in through the browser like an agent, and shows in the list of connected agents.
 
 ## Sharing
 
@@ -61,7 +72,7 @@ Where the product and the infrastructure stand.
 - Web: React, Vite, Tailwind, Radix and Lucide. The design rules are in `DESIGN.md`.
 - Checks: TypeScript, ESLint, Prettier and Vitest, run by `pnpm check`.
 - Address: `skills.nimbase.ai`, with the API under `/api`.
-- One hosted version, kept self-hostable.
+- One hosted version, kept self-hostable with a Docker image and a compose file with Postgres.
 - Hosting: Vercel for the app and Neon for Postgres. Production builds apply database changes.
 - On a laptop, `NIMBASE_AUTH_DISABLED=true` signs in a sample user without OAuth keys. It works only on localhost and never in production.
 - CI runs only when started by hand.
@@ -74,13 +85,13 @@ Where the product and the infrastructure stand.
 
 ## Order
 
-Built: sign-in, skills with versions, the connector, the hosted app, people and teams, sharing, history and stacks.
+Built: sign-in, skills with versions, the connector, the hosted app, people and teams, sharing, history, stacks, the plugin, Docker and the CLI.
 
 Next:
 
-1. A plugin per app.
-2. Docker.
-3. The CLI.
+1. Publish the CLI on npm.
+2. List the plugin in each app's directory.
+3. Make the repo public.
 
 ## Later
 
@@ -88,4 +99,4 @@ Next:
 - Usage tracking.
 - A personal version of a shared skill.
 - Belonging to more than one workspace.
-- CLI sync of local skill files for coding agents. Updates are never silent, and a local edit is never overwritten.
+- A sign-in that needs no GitHub or Google app, for self-hosting.

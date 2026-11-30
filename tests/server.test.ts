@@ -4,8 +4,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { env } from "../server/env.js";
 import { devAuthEnabled } from "../server/dev-sign-in.js";
 import { eq } from "drizzle-orm";
-import { vi, beforeAll, afterAll, expect, test } from "vitest";
-import { makeSignature } from "better-auth/crypto";
+import { vi, expect, test } from "vitest";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/auth.js";
 import { connect, migrate } from "../server/db/client.js";
@@ -23,41 +22,7 @@ import {
 } from "../server/db/schema.js";
 import { saveSkill, readSkill } from "../server/skills.js";
 import * as api from "../shared/skills.js";
-const db = connect("", "memory://");
-const auth = createAuth(db);
-const app = createApp(db, auth, null);
-async function person(name: string, email: string) {
-  const ctx = await auth.$context;
-  const user = await ctx.internalAdapter.createUser(
-    {
-      name,
-      email,
-      emailVerified: true,
-    },
-    { method: "test" },
-  );
-  const session = await ctx.internalAdapter.createSession(user.id);
-  const cookie =
-    ctx.authCookies.sessionToken.name +
-    "=" +
-    session.token +
-    "." +
-    (await makeSignature(session.token, ctx.secret));
-  return {
-    cookie,
-    userId: user.id,
-    request: (path: string, method = "GET", body?: unknown) =>
-      app.request("/api/" + path, {
-        method,
-        headers: { cookie, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }),
-  };
-}
-beforeAll(() => migrate(db), 30000);
-afterAll(async () => {
-  if (db.kind === "pglite") await db.client.$client.close();
-});
+import { app, auth, db, person } from "./app.js";
 test("checks database health and anonymous session access", async () => {
   expect(await (await app.request("/api/health")).json()).toEqual({
     ok: true,
@@ -247,7 +212,11 @@ test("guards request origin and reuses the sample identity with a session cookie
     if (local.kind === "pglite") await local.client.$client.close();
   }
 });
-async function connection(send: typeof fetch, cookie: string) {
+async function connection(
+  send: typeof fetch,
+  cookie: string,
+  clientName = "Claude Code",
+) {
   const origin = "http://localhost:5173";
   const resource = origin + "/mcp";
   const get = async (path: string, init?: RequestInit) =>
@@ -270,7 +239,7 @@ async function connection(send: typeof fetch, cookie: string) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        client_name: "Claude Code",
+        client_name: clientName,
         redirect_uris: [callback],
         token_endpoint_auth_method: "none",
         grant_types: ["authorization_code", "refresh_token"],
@@ -898,6 +867,21 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     403,
   );
   expect(
+    (
+      await app.request("/api/" + path + "/files", {
+        method: "PUT",
+        headers: {
+          authorization: "Bearer " + conn.token,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          files: (await (await reader.request(path)).json()).files,
+          message: "Save",
+        }),
+      })
+    ).status,
+  ).toBe(403);
+  expect(
     (await reader.request(path + "/restore", "POST", { version: 1 })).status,
   ).toBe(403);
   expect(
@@ -1012,7 +996,11 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     sharedWith: { link: true },
   });
   const publicPath = "/api/public/skills/" + linked;
-  const published = await (await app.request(publicPath)).json();
+  const published = await (
+    await app.request(publicPath, {
+      headers: { authorization: "Bearer invalid" },
+    })
+  ).json();
   expect(Object.keys(published).sort()).toEqual([
     "createdAt",
     "description",
@@ -1212,4 +1200,56 @@ test("delivers personalized invite messages and retains failed deliveries", asyn
   });
   expect(sender.mock.calls[0][0].html).toContain("Fern &amp; Vale");
   expect(sender.mock.calls[0][0].html).toContain("Join Ash &lt;Vale&gt;");
+});
+
+test("limits CLI bearer access and checks folder versions", async () => {
+  const owner = await person("Fern", "fern@ridge.example");
+  await owner.request("workspaces", "POST", { name: "Ridge" });
+  const { token } = await connection(
+    async (input, init) => app.fetch(new Request(input, init)),
+    owner.cookie,
+    "Nimbase CLI",
+  );
+  const call = (path: string, method = "GET", body?: unknown) =>
+    app.request("/api/" + path, {
+      method,
+      headers: {
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  expect((await call("session")).status).toBe(200);
+  expect((await call("skills")).status).toBe(200);
+  expect((await call("health")).status).toBe(200);
+  expect(
+    (
+      await app.request("/api/skills", {
+        headers: { authorization: "Bearer invalid" },
+      })
+    ).status,
+  ).toBe(401);
+  expect((await call("skills/guide", "PUT")).status).toBe(401);
+  expect((await call("people")).status).toBe(401);
+  expect((await call("skills/guide", "DELETE")).status).toBe(401);
+  const put = (text: string, base?: number) =>
+    call("skills/guide/files", "PUT", {
+      message: "Save",
+      base,
+      files: [
+        {
+          path: "SKILL.md",
+          content: "---\nname: guide\ndescription: Guide\n---\n" + text,
+        },
+      ],
+    });
+  expect(await (await put("one")).json()).toMatchObject({ version: 1 });
+  expect(await (await put("two", 1)).json()).toMatchObject({ version: 2 });
+  expect((await put("three", 1)).status).toBe(409);
+  expect(await (await call("skills/guide")).json()).toMatchObject({
+    version: 2,
+  });
+  expect(await (await owner.request("agents")).json()).toContainEqual(
+    expect.objectContaining({ name: "Nimbase CLI" }),
+  );
 });

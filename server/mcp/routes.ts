@@ -7,6 +7,32 @@ import type { Database } from "../db/client.js";
 import { agentConnection, oauthClient } from "../db/schema.js";
 import { SkillError } from "../skills.js";
 import { handleMcp } from "./server.js";
+export async function connector(
+  database: Database,
+  auth: ReturnType<typeof createAuth>,
+  headers: Headers,
+) {
+  const db = database.client;
+  const identity = await auth.api.connectorIdentity({
+    headers,
+  });
+  const [client] = identity
+    ? await db
+        .select()
+        .from(oauthClient)
+        .where(eq(oauthClient.clientId, identity.clientId))
+    : [];
+  if (!identity || !client || client.disabled) return null;
+  const name = client.name ?? "Unknown client";
+  await db
+    .insert(agentConnection)
+    .values({ ...identity, name })
+    .onConflictDoUpdate({
+      target: [agentConnection.userId, agentConnection.clientId],
+      set: { name, lastUsedAt: sql`now()` },
+    });
+  return { ...identity, name };
+}
 export function connectorRoutes(
   database: Database,
   auth: ReturnType<typeof createAuth>,
@@ -78,16 +104,10 @@ export function connectorRoutes(
     },
   );
   app.all("/mcp", async (c) => {
-    const identity = await auth.api.connectorIdentity({
-      headers: c.req.raw.headers,
-    });
-    const [client] = identity
-      ? await db
-          .select()
-          .from(oauthClient)
-          .where(eq(oauthClient.clientId, identity.clientId))
-      : [];
-    if (!identity || !client || client.disabled) {
+    if (c.req.header("origin") && c.req.header("origin") !== origin)
+      return c.body(null, 403);
+    const identity = await connector(database, auth, c.req.raw.headers);
+    if (!identity) {
       c.header(
         "WWW-Authenticate",
         'Bearer resource_metadata="' +
@@ -96,22 +116,12 @@ export function connectorRoutes(
       );
       return c.json({ error: "unauthorized" }, 401);
     }
-    if (c.req.header("origin") && c.req.header("origin") !== origin)
-      return c.body(null, 403);
-    const name = client.name ?? "Unknown client";
-    await db
-      .insert(agentConnection)
-      .values({ ...identity, name })
-      .onConflictDoUpdate({
-        target: [agentConnection.userId, agentConnection.clientId],
-        set: { name, lastUsedAt: sql`now()` },
-      });
     const ws = await currentWorkspace(identity.userId);
     return handleMcp(
       c.req.raw,
       db,
       ws ? { userId: identity.userId, workspaceId: ws.id } : null,
-      name,
+      identity.name,
       origin,
     );
   });

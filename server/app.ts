@@ -2,7 +2,7 @@ import { inviteMessage, sendEmail, type Sender } from "./email.js";
 import { randomBytes } from "node:crypto";
 import { zipSync, strToU8 } from "fflate";
 import { Hono, type Context } from "hono";
-import { connectorRoutes } from "./mcp/routes.js";
+import { connector, connectorRoutes } from "./mcp/routes.js";
 import {
   agentConnection,
   oauthAccessToken,
@@ -72,6 +72,19 @@ export function createApp(
     console.error(error);
     return c.json({ message: "Server error." }, 500);
   });
+  app.use("/api/*", async (c, next) => {
+    if (!/^Bearer /i.test(c.req.header("authorization") ?? "")) return next();
+    const allowed =
+      (c.req.method === "GET" &&
+        (c.req.path === "/api/session" ||
+          /^\/api\/skills(?:\/[^/]+)?$/.test(c.req.path))) ||
+      (c.req.method === "PUT" &&
+        /^\/api\/skills\/[^/]+\/files$/.test(c.req.path));
+    const identity =
+      allowed && (await connector(database, auth, c.req.raw.headers));
+    if (identity) c.set("userId", identity.userId);
+    return next();
+  });
   app.get("/api/health", async (c) => {
     await db.execute(sql`select 1`);
     return c.json({ ok: true, database: database.kind } satisfies Health);
@@ -80,10 +93,18 @@ export function createApp(
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
   app.get("/api/session", async (c) => {
     const login = await auth.api.getSession({ headers: c.req.raw.headers });
+    let account = login?.user;
+    if (!account && c.get("userId")) {
+      const [row] = await db
+        .select()
+        .from(user)
+        .where(eq(user.id, c.get("userId")));
+      account = row;
+    }
     return c.json(
       api.session.parse({
-        user: login?.user ?? null,
-        workspace: login ? await currentWorkspace(login.user.id) : null,
+        user: account ?? null,
+        workspace: account ? await currentWorkspace(account.id) : null,
         devSignIn: auth.options.plugins.some(
           (plugin) => plugin.id === "nimbase-dev-sign-in",
         ),
@@ -130,8 +151,9 @@ export function createApp(
   );
   app.use("/api/*", async (c, next) => {
     const login = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (!login) return c.json({ message: "Sign in first." }, 401);
-    c.set("userId", login.user.id);
+    const uid = login?.user.id ?? c.get("userId");
+    if (!uid) return c.json({ message: "Sign in first." }, 401);
+    c.set("userId", uid);
     await next();
   });
   app.get("/api/agents", async (c) => {
@@ -645,6 +667,23 @@ export function createApp(
   });
   app.get("/api/skills/:name", async (c) =>
     c.json(await readSkill(db, c.get("access"), c.req.param("name"))),
+  );
+  app.put("/api/skills/:name/files", async (c) =>
+    c.json(
+      api.summary.parse(
+        await saveSkill(db, c.get("access"), c.req.param("name"), {
+          kind: "files",
+          ...(await body(
+            c,
+            z.object({
+              files: z.array(api.file),
+              message: api.agentSave.shape.message,
+              base: z.number().int().positive().optional(),
+            }),
+          )),
+        }),
+      ),
+    ),
   );
   app.put("/api/skills/:name", async (c) =>
     c.json(

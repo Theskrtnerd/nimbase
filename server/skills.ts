@@ -247,7 +247,7 @@ type Save =
   | { kind: "agent"; input: z.infer<typeof api.agentSave> }
   | { kind: "create"; input: z.infer<typeof api.createSkill> }
   | { kind: "update"; input: z.infer<typeof api.updateSkill> }
-  | { kind: "files"; files: File[]; message: string };
+  | { kind: "files"; files: File[]; message: string; base?: number };
 export async function saveSkill(
   db: Db,
   a: Access,
@@ -269,14 +269,22 @@ export async function saveSkill(
         document(input.name, input.description, input.instructions),
         ...(input.files ?? []),
       ];
+    } else if (change.kind === "files" && change.base === undefined) {
+      files = change.files;
+      message = change.message.trim();
+    }
+    if (
+      change.kind === "create" ||
+      change.kind === "agent" ||
+      (change.kind === "files" && change.base === undefined)
+    ) {
       const fields = validate(name, files);
       const [created] = await tx
         .insert(skill)
         .values({ ...fields, createdBy: a.userId, workspaceId: a.workspaceId })
         .onConflictDoNothing()
         .returning();
-
-      if (created) skillId = created.id;
+      skillId = created?.id;
     }
     if (!skillId) {
       const [existing] = await tx
@@ -284,12 +292,20 @@ export async function saveSkill(
         .from(skill)
         .where(and(policy.scope, eq(skill.name, name)))
         .for("update");
+      if (!existing && change.kind === "files" && change.base !== undefined)
+        throw new SkillError(409, "The team's copy changed.");
       if (!existing) throw new SkillError(404, "Skill not found.");
       skillId = existing.id;
       const live = await detail(tx, policy, name);
       if (change.kind === "create")
         throw new SkillError(409, "Choose another skill name.");
       requireEdit(live.access);
+      if (
+        change.kind === "files" &&
+        change.base !== undefined &&
+        change.base !== live.version
+      )
+        throw new SkillError(409, "The team's copy changed.");
       if (change.kind === "update" || change.kind === "agent") {
         const input = api.updateSkill.parse(change.input);
         const added = change.kind === "agent" ? (change.input.files ?? []) : [];
