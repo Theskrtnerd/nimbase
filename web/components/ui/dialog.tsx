@@ -21,10 +21,18 @@ export function DialogContent({
         className={cn(
           "w-dialog rounded-dialog bg-surface shadow-modal fixed",
           "top-1/2 left-1/2 z-10 flex max-w-full -translate-1/2",
-          "flex-col gap-4 px-6 pt-5 pb-6",
+          "flex-col gap-4 px-6 pt-5 pb-6 focus:outline-none",
           size === "wide" && "w-dialog-wide",
           className,
         )}
+        onOpenAutoFocus={(event) => {
+          if (!(event.currentTarget instanceof HTMLElement)) return;
+          event.preventDefault();
+          (
+            event.currentTarget.querySelector<HTMLElement>("input, textarea") ??
+            event.currentTarget
+          ).focus();
+        }}
         {...props}
       >
         <header className="flex items-center justify-between">

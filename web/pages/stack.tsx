@@ -54,37 +54,54 @@ export function NewStack({
   return (
     <Dialog open onOpenChange={close}>
       <DialogContent title="New stack">
-        <label>
-          Name
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label>
-          Description
-          <Input
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </label>
-        {action.error && <p className="text-danger">{action.error}</p>}
-        <DialogFooter>
-          <Button
-            variant="primary"
-            disabled={action.busy || !name || !description}
-            onClick={() =>
-              action.run(async () => {
-                const result = await request("stacks", stack, "POST", {
-                  name,
-                  description,
-                });
-                refresh();
-                close();
-                navigate("/stacks/" + result.name);
-              })
-            }
-          >
-            Create
-          </Button>
-        </DialogFooter>
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void action.run(async () => {
+              const result = await request("stacks", stack, "POST", {
+                name,
+                description,
+              });
+              refresh();
+              close();
+              navigate("/stacks/" + result.name);
+            });
+          }}
+        >
+          <label className="grid gap-1.5">
+            <span className="text-label font-medium">Name</span>
+            <Input
+              mono
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label className="grid gap-1.5">
+            <span className="text-label font-medium">Description</span>
+            <Input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
+          {action.error && (
+            <p className="text-danger" role="alert">
+              {action.error}
+            </p>
+          )}
+          <DialogFooter className="justify-end gap-2">
+            <Button disabled={action.busy} variant="bare" onClick={close}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={action.busy || !name || !description}
+            >
+              {action.busy ? "Creating…" : "Create"}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
