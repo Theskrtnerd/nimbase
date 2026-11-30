@@ -1,7 +1,7 @@
-import { LogOut, UserMinus } from "lucide-react";
+import { Copy, Send, X, LogOut, UserMinus } from "lucide-react";
 import { PageHeader } from "../components/page-header";
 import { z } from "zod";
-import { Invite } from "../components/invite";
+import { Invite, deliveryError } from "../components/invite";
 import { Teams } from "../components/teams";
 import {
   Menu,
@@ -14,9 +14,9 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsPanel } from "../components/ui/tabs";
 import { Button } from "../components/ui/button";
 import { useAction } from "../lib/action";
-import { useState, useContext } from "react";
+import { useState, useContext, useEffect } from "react";
 import { Account } from "../session";
-import { people } from "../../shared/skills";
+import { invites, inviteResult, people } from "../../shared/skills";
 import { request, useResource } from "../lib/api";
 import { Card } from "../components/ui/card";
 
@@ -149,6 +149,9 @@ export function People() {
                       </TableCell>
                     </TableRow>
                   ))}
+                  {admin && (
+                    <PendingInvites revision={revision} refresh={refresh} />
+                  )}
                 </tbody>
               </Table>
             </Card>
@@ -158,7 +161,107 @@ export function People() {
           <Teams admin={admin} members={data ?? []} refresh={refresh} />
         </TabsPanel>
       </Tabs>
-      {inviting && <Invite close={() => invite(false)} />}
+      {inviting && <Invite refresh={refresh} close={() => invite(false)} />}
+    </>
+  );
+}
+
+function PendingInvites({
+  revision,
+  refresh,
+}: {
+  revision: number;
+  refresh: () => void;
+}) {
+  const { data, error } = useResource("invites", invites, revision);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const next = Math.min(
+      ...(data?.invites ?? [])
+        .map((row) => Date.parse(row.expiresAt))
+        .filter((expiry) => expiry > now),
+    );
+    if (Number.isFinite(next)) {
+      const timer = window.setTimeout(
+        () => setNow(Date.now()),
+        Math.max(0, next - Date.now()),
+      );
+      return () => window.clearTimeout(timer);
+    }
+  }, [data, now]);
+  const action = useAction();
+  return (
+    <>
+      {(error || action.error) && (
+        <TableRow>
+          <TableCell colSpan={4}>
+            <span role="alert" className="text-danger">
+              {error || action.error}
+            </span>
+          </TableCell>
+        </TableRow>
+      )}
+      {data?.invites.map((row) => {
+        const path = "invites/" + row.id;
+        return (
+          <TableRow key={row.id}>
+            <TableCell />
+            <TableCell className="text-ink-faint">{row.email}</TableCell>
+            <TableCell />
+            <TableCell>
+              <Menu>
+                <MenuTrigger disabled={action.busy}>
+                  {Date.parse(row.expiresAt) <= now ? "Expired" : "Invited"}
+                </MenuTrigger>
+                <MenuContent align="end">
+                  <MenuItem
+                    onSelect={() =>
+                      action.run(async () => {
+                        const { unsent } = await request(
+                          path + "/send",
+                          inviteResult,
+                          "POST",
+                        );
+                        refresh();
+                        if (unsent.length)
+                          throw new Error(deliveryError(unsent));
+                      })
+                    }
+                  >
+                    <Send />
+                    Resend invite
+                  </MenuItem>
+                  <MenuItem
+                    onSelect={() =>
+                      action.run(() =>
+                        navigator.clipboard.writeText(
+                          location.origin + "/join/" + row.token,
+                        ),
+                      )
+                    }
+                  >
+                    <Copy />
+                    Copy link
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem
+                    danger
+                    onSelect={() =>
+                      action.run(async () => {
+                        await request(path, z.unknown(), "DELETE");
+                        refresh();
+                      })
+                    }
+                  >
+                    <X />
+                    Cancel invite
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            </TableCell>
+          </TableRow>
+        );
+      })}
     </>
   );
 }

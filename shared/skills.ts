@@ -103,7 +103,18 @@ export const teams = z.array(
     members: z.array(z.object({ id: z.string(), name: z.string() })),
   }),
 );
-export const invite = z.object({ token: z.string().nullable() });
+export const invites = z.object({
+  email: z.boolean(),
+  invites: z.array(
+    z.object({
+      id: z.string(),
+      email: z.email(),
+      token: z.string(),
+      expiresAt: z.iso.datetime(),
+    }),
+  ),
+});
+export const inviteResult = invites.extend({ unsent: z.array(z.string()) });
 export const invitePreview = z.object({ workspace: z.string() });
 export const skillAccess = z.object({
   link: z.string().nullable().optional(),

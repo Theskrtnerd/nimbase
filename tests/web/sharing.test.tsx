@@ -1,5 +1,11 @@
 import { afterEach, test, expect, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { App } from "../../web/app";
@@ -49,6 +55,7 @@ const permission = {
 };
 function open(path: string, data: Record<string, unknown> = {}) {
   const routes: Record<string, unknown> = {
+    invites: { email: true, invites: [] },
     session: session,
     people: [person, colleague],
     teams: [team],
@@ -103,7 +110,7 @@ test("admin changes a role and sees the last admin refusal", async () => {
   );
 });
 test("members see plain roles and team membership", async () => {
-  open("/people", {
+  const { fetch } = open("/people", {
     session: { ...session, workspace: { ...workspace, role: "member" } },
   });
   const row = await screen.findByRole("row", { name: /Fern Vale/ });
@@ -111,21 +118,48 @@ test("members see plain roles and team membership", async () => {
   expect(within(row).getByText("Admin")).toBeTruthy();
   expect(within(row).queryByRole("button")).toBeNull();
   expect(screen.queryByRole("button", { name: "Invite" })).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => url === "/api/invites")).toBe(false);
 });
-test("creates, replaces and turns off the invite", async () => {
-  const { user, routes } = open("/people", {
-    invite: { token: null },
-    "POST invite": { token: "one" },
-    "DELETE invite": { token: null },
+test("sends invites and manages pending links", async () => {
+  const email = "fern@brackenmoor.example";
+  const list = {
+    email: true,
+    invites: [
+      { id: "one", email, token: "link", expiresAt: "2020-01-01T00:00:00Z" },
+    ],
+  };
+  const { user, routes, fetch } = open("/people", {
+    "POST invites": { ...list, unsent: [email] },
+    "POST invites/one/send": { ...list, unsent: [] },
+    "DELETE invites/one": {},
   });
   await user.click(await button("Invite"));
-  await user.click(await button("Create invite link"));
-  expect(await screen.findByText(location.origin + "/join/one")).toBeTruthy();
-  routes["POST invite"] = { token: "two" };
-  await user.click(await button("Replace link"));
-  expect(await screen.findByText(location.origin + "/join/two")).toBeTruthy();
-  await user.click(await button("Turn off link"));
-  expect(await button("Create invite link")).toBeTruthy();
+  await user.type(await screen.findByLabelText("Emails"), email);
+  routes.invites = list;
+  await user.click(await button("Send invites"));
+  expect(
+    await screen.findByText(
+      "Couldn't email " + email + ". Copy their link from the list.",
+    ),
+  ).toBeTruthy();
+  routes["POST invites"] = { ...list, unsent: [] };
+  await user.click(await button("Send invites"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(await button("Expired"));
+  await user.click(await screen.findByText("Copy link"));
+  expect(await navigator.clipboard.readText()).toBe(
+    location.origin + "/join/link",
+  );
+  await user.click(await button("Expired"));
+  await user.click(await screen.findByText("Resend invite"));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/invites/one/send",
+    expect.objectContaining({ method: "POST" }),
+  );
+  await user.click(await button("Expired"));
+  routes.invites = { email: true, invites: [] };
+  await user.click(await screen.findByText("Cancel invite"));
+  await waitFor(() => expect(screen.queryByText(email)).toBeNull());
 });
 test("creates a team with members and edits its name and membership", async () => {
   const { user, fetch, routes } = open("/people", {

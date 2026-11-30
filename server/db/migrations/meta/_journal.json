@@ -29,6 +29,13 @@
       "when": 1795961422086,
       "tag": "0003_glossy_warpath",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795996139843,
+      "tag": "0004_true_arachne",
+      "breakpoints": true
     }
   ]
 }

@@ -18,7 +18,8 @@ Where the product and the infrastructure stand.
 
 - A workspace has two roles: Admin and Member.
 - A person belongs to one workspace.
-- People join through an invite link that an admin creates, replaces or turns off.
+- People join through an invite that an admin sends by email. An invite works once and lasts seven days.
+- An admin can resend an invite, copy its link or cancel it.
 - Admins change roles, remove people and make teams.
 
 ## Connector
@@ -56,6 +57,7 @@ Where the product and the infrastructure stand.
 - Database: Postgres through Drizzle. PGlite runs in its place when `DATABASE_URL` is unset.
 - Skills are stored in Postgres by content hash. No object storage.
 - Sign-in: Better Auth.
+- Email: Resend. Without it, invites are still made and an admin copies each link.
 - Web: React, Vite, Tailwind, Radix and Lucide. The design rules are in `DESIGN.md`.
 - Checks: TypeScript, ESLint, Prettier and Vitest, run by `pnpm check`.
 - Address: `skills.nimbase.ai`, with the API under `/api`.

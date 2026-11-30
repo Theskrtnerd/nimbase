@@ -1,3 +1,4 @@
+import { inviteMessage, sendEmail, type Sender } from "./email.js";
 import { randomBytes } from "node:crypto";
 import { zipSync, strToU8 } from "fflate";
 import { Hono, type Context } from "hono";
@@ -16,12 +17,12 @@ import {
   skillGrant,
   skill,
 } from "./db/schema.js";
-import { and, inArray, desc, eq, max, sql } from "drizzle-orm";
+import { gt, and, inArray, desc, eq, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Health } from "../shared/health.js";
 import * as api from "../shared/skills.js";
 import type { Database } from "./db/client.js";
-import { workspace, membership } from "./db/schema.js";
+import { workspace, membership, invite } from "./db/schema.js";
 import { configuredProviders, createAuth } from "./auth.js";
 import {
   access,
@@ -48,7 +49,11 @@ async function body<T>(c: Context, schema: z.ZodType<T>) {
   }
   return schema.parse(value);
 }
-export function createApp(database: Database, auth = createAuth(database)) {
+export function createApp(
+  database: Database,
+  auth = createAuth(database),
+  sender: Sender | null = sendEmail,
+) {
   const db: Db = database.client;
   const app = new Hono<{ Variables: { userId: string; access: Access } }>();
   async function currentWorkspace(userId: string) {
@@ -90,7 +95,13 @@ export function createApp(database: Database, auth = createAuth(database)) {
     const [row] = await db
       .select({ workspace: workspace.name })
       .from(workspace)
-      .where(eq(workspace.inviteToken, c.req.param("token")));
+      .innerJoin(invite, eq(invite.workspaceId, workspace.id))
+      .where(
+        and(
+          eq(invite.token, c.req.param("token")),
+          gt(invite.expiresAt, new Date()),
+        ),
+      );
     if (!row) throw new SkillError(404, "Invite not found.");
     return c.json(row);
   });
@@ -305,27 +316,137 @@ export function createApp(database: Database, auth = createAuth(database)) {
     });
     return c.body(null, 204);
   });
-  app.on(["GET", "POST", "DELETE"], "/api/invite", async (c) =>
+  async function inviteList(tx: Db, workspaceId: string) {
+    const rows = await tx
+      .select({
+        id: invite.id,
+        email: invite.email,
+        token: invite.token,
+        expiresAt: invite.expiresAt,
+      })
+      .from(invite)
+      .where(eq(invite.workspaceId, workspaceId))
+      .orderBy(invite.createdAt, invite.email);
+    return api.invites.parse({
+      email: !!sender,
+      invites: rows.map((row) => ({
+        ...row,
+        expiresAt: row.expiresAt.toISOString(),
+      })),
+    });
+  }
+  app.get("/api/invites", async (c) =>
     c.json(
       await db.transaction(async (tx) => {
         const { workspaceId } = await memberContext(tx, c.get("userId"), true);
-        const where = eq(workspace.id, workspaceId);
-        if (c.req.method === "GET")
-          return (
-            await tx
-              .select({ token: workspace.inviteToken })
-              .from(workspace)
-              .where(where)
-          )[0];
-        const token =
-          c.req.method === "POST"
-            ? randomBytes(32).toString("base64url")
-            : null;
-        await tx.update(workspace).set({ inviteToken: token }).where(where);
-        return { token };
+        return inviteList(tx, workspaceId);
       }),
     ),
   );
+  async function deliver(c: Context, uid: string, id?: string) {
+    const { list, messages } = await db.transaction(async (tx) => {
+      const { workspaceId } = await memberContext(tx, uid, true);
+      const expiresAt = new Date(Date.now() + 7 * 86400000);
+      let recipients;
+      if (id) {
+        recipients = await tx
+          .update(invite)
+          .set({ expiresAt })
+          .where(and(eq(invite.workspaceId, workspaceId), eq(invite.id, id)))
+          .returning();
+        if (!recipients.length) throw new SkillError(404, "Invite not found.");
+      } else {
+        const input = await body(
+          c,
+          z.object({
+            emails: z
+              .array(z.string().trim().toLowerCase().pipe(z.email()))
+              .min(1)
+              .max(20),
+          }),
+        );
+        const emails = [...new Set(input.emails)];
+        const [existing] = await tx
+          .select({ email: user.email })
+          .from(user)
+          .innerJoin(membership, eq(membership.userId, user.id))
+          .where(
+            and(
+              eq(membership.workspaceId, workspaceId),
+              inArray(sql`lower(${user.email})`, emails),
+            ),
+          )
+          .limit(1);
+        if (existing)
+          throw new SkillError(
+            409,
+            existing.email.toLowerCase() + " is already in this workspace.",
+          );
+        recipients = [];
+        for (const email of emails) {
+          const values = {
+            expiresAt,
+            invitedBy: uid,
+            token: randomBytes(32).toString("base64url"),
+          };
+          const [row] = await tx
+            .insert(invite)
+            .values({ workspaceId, email, ...values })
+            .onConflictDoUpdate({
+              target: [invite.workspaceId, invite.email],
+              set: values,
+            })
+            .returning();
+          recipients.push(row);
+        }
+      }
+      const [by] = await tx
+        .select({ name: user.name })
+        .from(user)
+        .where(eq(user.id, uid));
+      const [dest] = await tx
+        .select({ name: workspace.name })
+        .from(workspace)
+        .where(eq(workspace.id, workspaceId));
+      return {
+        list: await inviteList(tx, workspaceId),
+        messages: recipients.map((row) =>
+          inviteMessage(row.email, by.name, dest.name, row.token),
+        ),
+      };
+    });
+    const results = await Promise.allSettled(
+      messages.map(async (message) => sender && (await sender(message))),
+    );
+    return c.json(
+      api.inviteResult.parse({
+        ...list,
+        unsent: messages.flatMap((message, i) =>
+          !sender || results[i].status === "rejected" ? message.to : [],
+        ),
+      }),
+    );
+  }
+  app.post("/api/invites", (c) => deliver(c, c.get("userId")));
+  app.post("/api/invites/:id/send", (c) =>
+    deliver(c, c.get("userId"), c.req.param("id")),
+  );
+  app.delete("/api/invites/:id", async (c) => {
+    await db.transaction(async (tx) => {
+      const { workspaceId } = await memberContext(tx, c.get("userId"), true);
+      const [row] = await tx
+        .delete(invite)
+        .where(
+          and(
+            eq(invite.workspaceId, workspaceId),
+            eq(invite.id, c.req.param("id")),
+          ),
+        )
+        .returning({ id: invite.id });
+      if (!row) throw new SkillError(404, "Invite not found.");
+    });
+    return c.body(null, 204);
+  });
   app.post("/api/invites/:token/accept", async (c) =>
     c.json(
       await db.transaction(async (tx) => {
@@ -340,20 +461,27 @@ export function createApp(database: Database, auth = createAuth(database)) {
           .select()
           .from(membership)
           .where(eq(membership.userId, uid));
-        const [invite] = await tx
+        const [initial] = await tx
           .select()
-          .from(workspace)
-          .where(eq(workspace.inviteToken, token));
-        if (!invite) throw new SkillError(404, "Invite not found.");
+          .from(invite)
+          .where(eq(invite.token, token));
+        if (!initial) throw new SkillError(404, "Invite not found.");
         for (const id of [
-          ...new Set([invite.id, prior?.workspaceId ?? invite.id]),
+          ...new Set([
+            initial.workspaceId,
+            prior?.workspaceId ?? initial.workspaceId,
+          ]),
         ].sort())
           await lockWorkspace(tx, id);
+        const [used] = await tx
+          .delete(invite)
+          .where(and(eq(invite.token, token), gt(invite.expiresAt, new Date())))
+          .returning();
+        if (!used) throw new SkillError(404, "Invite not found.");
         const [dest] = await tx
           .select()
           .from(workspace)
-          .where(eq(workspace.inviteToken, token));
-        if (!dest) throw new SkillError(404, "Invite not found.");
+          .where(eq(workspace.id, used.workspaceId));
         const [member] = await tx
           .select()
           .from(membership)

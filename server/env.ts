@@ -1,10 +1,16 @@
 import { z } from "zod";
 const secret = z.string().min(32);
+const optional = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().optional(),
+);
 export const env = z
   .object({
     NODE_ENV: z.string().optional(),
     NIMBASE_AUTH_DISABLED: z.string().optional(),
     NIMBASE_AUTH_DISABLED_AS: z.email().or(z.literal("")).optional(),
+    RESEND_API_KEY: optional,
+    EMAIL_FROM: optional,
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     DATABASE_URL: z.url().or(z.literal("")).optional(),
     APP_URL: z.url().default("http://localhost:5173"),
@@ -20,4 +26,8 @@ export const env = z
     AUTH_GOOGLE_CLIENT_ID: z.string().optional(),
     AUTH_GOOGLE_CLIENT_SECRET: z.string().optional(),
   })
+  .refine(
+    (value) => Boolean(value.RESEND_API_KEY) === Boolean(value.EMAIL_FROM),
+    "Set RESEND_API_KEY and EMAIL_FROM together.",
+  )
   .parse(process.env);

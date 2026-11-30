@@ -3,12 +3,14 @@ import { betterAuth } from "better-auth";
 import { randomBytes, createHash } from "node:crypto";
 import { env } from "../server/env.js";
 import { devAuthEnabled } from "../server/dev-sign-in.js";
-import { beforeAll, afterAll, expect, test } from "vitest";
+import { eq } from "drizzle-orm";
+import { vi, beforeAll, afterAll, expect, test } from "vitest";
 import { makeSignature } from "better-auth/crypto";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/auth.js";
 import { connect, migrate } from "../server/db/client.js";
 import {
+  invite as inviteTable,
   membership,
   oauthConsent,
   agentConnection,
@@ -23,7 +25,7 @@ import { saveSkill, readSkill } from "../server/skills.js";
 import * as api from "../shared/skills.js";
 const db = connect("", "memory://");
 const auth = createAuth(db);
-const app = createApp(db, auth);
+const app = createApp(db, auth, null);
 async function person(name: string, email: string) {
   const ctx = await auth.$context;
   const user = await ctx.internalAdapter.createUser(
@@ -664,10 +666,33 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     await admin.request("workspaces", "POST", { name: "Brackenmoor" })
   ).json();
   await outsider.request("workspaces", "POST", { name: "Fenmere" });
-  expect(await (await admin.request("invite")).json()).toEqual({ token: null });
-  const invite = async () =>
-    api.invite.parse(await (await admin.request("invite", "POST")).json())
-      .token!;
+  const email = "guest@brackenmoor.example";
+  const invite = async (owner = admin) =>
+    api.inviteResult.parse(
+      await (
+        await owner.request("invites", "POST", { emails: [email] })
+      ).json(),
+    ).invites[0].token;
+  expect(await (await admin.request("invites")).json()).toEqual({
+    email: false,
+    invites: [],
+  });
+  for (const emails of [["bad"], Array(21).fill(email)])
+    expect((await admin.request("invites", "POST", { emails })).status).toBe(
+      400,
+    );
+  expect(
+    (
+      await admin.request("invites", "POST", {
+        emails: [email, "callum.sharing@brackenmoor.example"],
+      })
+    ).status,
+  ).toBe(409);
+  expect((await (await admin.request("invites")).json()).invites).toEqual([]);
+  expect(
+    (await (await admin.request("invites", "POST", { emails: [email] })).json())
+      .unsent,
+  ).toEqual([email]);
   const old = await invite(),
     token = await invite();
   expect(Buffer.from(token, "base64url")).toHaveLength(32);
@@ -684,26 +709,56 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   );
   await creator.request("workspaces", "POST", { name: "Empty" });
   for (const p of [creator, reader, creator])
-    expect(await (await p.request(accept, "POST")).json()).toEqual({
+    expect(
+      await (
+        await p.request("invites/" + (await invite()) + "/accept", "POST")
+      ).json(),
+    ).toEqual({
       ...ws,
       role: "member",
     });
-  expect(await (await admin.request(accept, "POST")).json()).toEqual(ws);
+  const memberLink = "invites/" + (await invite()) + "/accept";
+  expect(await (await admin.request(memberLink, "POST")).json()).toEqual(ws);
+  expect((await reader.request(memberLink, "POST")).status).toBe(404);
+  const blockedLink = "invites/" + (await invite()) + "/accept";
   const draft = { name: "guide", description: "Draft", instructions: "Ready" };
   await outsider.request("skills", "POST", draft);
-  expect((await outsider.request(accept, "POST")).status).toBe(409);
-  expect(await (await outsider.request(accept, "POST")).json()).toEqual({
+  expect((await outsider.request(blockedLink, "POST")).status).toBe(409);
+  expect(await (await outsider.request(blockedLink, "POST")).json()).toEqual({
     message: "You already belong to Fenmere.",
   });
-  const otherToken = (await (await outsider.request("invite", "POST")).json())
-    .token;
+  const otherToken = await invite(outsider);
   expect(
     (await admin.request("invites/" + otherToken + "/accept", "POST")).status,
   ).toBe(409);
-  for (const method of ["GET", "POST", "DELETE"])
-    expect((await reader.request("invite", method)).status).toBe(403);
-  await admin.request("invite", "DELETE");
-  expect((await app.request("/api/invites/" + token)).status).toBe(404);
+  const [pending] = (await (await admin.request("invites")).json()).invites;
+  for (const [path, method] of [
+    ["invites", "GET"],
+    ["invites", "POST"],
+    ["invites/" + pending.id + "/send", "POST"],
+    ["invites/" + pending.id, "DELETE"],
+  ])
+    expect((await reader.request(path, method)).status).toBe(403);
+  for (const [path, method] of [
+    ["invites/" + pending.id + "/send", "POST"],
+    ["invites/" + pending.id, "DELETE"],
+  ])
+    expect((await outsider.request(path, method)).status).toBe(404);
+  await db.client
+    .update(inviteTable)
+    .set({ expiresAt: new Date(0) })
+    .where(eq(inviteTable.id, pending.id));
+  expect((await app.request("/api/invites/" + pending.token)).status).toBe(404);
+  expect((await reader.request(blockedLink, "POST")).status).toBe(404);
+  const renewed = await (
+    await admin.request("invites/" + pending.id + "/send", "POST")
+  ).json();
+  expect(renewed.invites[0].token).toBe(pending.token);
+  expect(Date.parse(renewed.invites[0].expiresAt)).toBeGreaterThan(Date.now());
+  expect((await admin.request("invites/" + pending.id, "DELETE")).status).toBe(
+    204,
+  );
+  expect((await app.request("/api/invites/" + pending.token)).status).toBe(404);
   const team = (
     await (await admin.request("teams", "POST", { name: "Platform" })).json()
   ).id;
@@ -1120,3 +1175,41 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect((await admin.request(path, "DELETE")).status).toBe(204);
   expect((await admin.request(path)).status).toBe(404);
 }, 30000);
+
+test("delivers personalized invite messages and retains failed deliveries", async () => {
+  const admin = await person("Fern & Vale", "fern.invites@brackenmoor.example");
+  await admin.request("workspaces", "POST", { name: "Ash <Vale>" });
+  const sender = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("offline"));
+  const service = createApp(db, auth, sender);
+  const result = await (
+    await service.request("/api/invites", {
+      method: "POST",
+      headers: { cookie: admin.cookie, "content-type": "application/json" },
+      body: JSON.stringify({
+        emails: [
+          "  A@brackenmoor.example",
+          "a@brackenmoor.example",
+          "b@brackenmoor.example",
+        ],
+      }),
+    })
+  ).json();
+  expect(result.email).toBe(true);
+  expect(result.unsent).toEqual(["b@brackenmoor.example"]);
+  expect(result.invites).toHaveLength(2);
+  const link = env.APP_URL + "/join/" + result.invites[0].token;
+  expect(sender).toHaveBeenCalledTimes(2);
+  expect(sender.mock.calls[0][0]).toMatchObject({
+    to: ["a@brackenmoor.example"],
+    subject: "Fern & Vale invited you to Ash <Vale> on Nimbase",
+    text:
+      "Fern & Vale invited you to join Ash <Vale> on Nimbase.\n" +
+      link +
+      "\nThis link works once and expires in 7 days.",
+  });
+  expect(sender.mock.calls[0][0].html).toContain("Fern &amp; Vale");
+  expect(sender.mock.calls[0][0].html).toContain("Join Ash &lt;Vale&gt;");
+});

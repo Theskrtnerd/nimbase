@@ -69,7 +69,6 @@ export const verification = pgTable("verification", {
   updatedAt: updated(),
 });
 export const workspace = pgTable("workspace", {
-  inviteToken: text("invite_token").unique(),
   id: id(),
   name: text().notNull(),
   createdAt: created(),
@@ -79,6 +78,19 @@ const workspaceRef = () =>
   text("workspace_id")
     .notNull()
     .references(() => workspace.id, { onDelete: "cascade" });
+export const invite = pgTable(
+  "invite",
+  {
+    id: id(),
+    workspaceId: workspaceRef(),
+    email: text().notNull(),
+    token: text().notNull().unique(),
+    invitedBy: userRef("invited_by"),
+    createdAt: created(),
+    expiresAt: time("expires_at").notNull(),
+  },
+  (t) => [unique().on(t.workspaceId, t.email)],
+);
 export const membership = pgTable(
   "membership",
   {
