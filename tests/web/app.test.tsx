@@ -213,9 +213,21 @@ test("connects each agent from the sidebar using the current origin", async () =
     await user.click(screen.getByRole("button", { name: "Copy" }));
     expect(await navigator.clipboard.readText()).toBe(value);
   }
+  const launch = vi.spyOn(window, "open").mockReturnValue(null);
+  await user.click(screen.getByRole("radio", { name: /^Claude *Web/ }));
+  await user.click(screen.getByRole("button", { name: "Add to Claude" }));
+  const claude = new URL(String(launch.mock.calls[0][0]));
+  expect(claude.origin + claude.pathname).toBe(
+    "https://claude.ai/customize/connectors",
+  );
+  expect(Object.fromEntries(claude.searchParams)).toEqual({
+    modal: "add-custom-connector",
+    connectorName: "Nimbase",
+    connectorUrl: address,
+  });
+  launch.mockClear();
   await user.click(screen.getByRole("radio", { name: /^Cursor/ }));
   expect(screen.getByText(location.origin + "/mcp")).toBeTruthy();
-  const launch = vi.spyOn(window, "open").mockReturnValue(null);
   await user.click(screen.getByRole("button", { name: "Add to Cursor" }));
   const link = new URL(String(launch.mock.calls[0][0]));
   expect(link.protocol + "//" + link.host + link.pathname).toBe(

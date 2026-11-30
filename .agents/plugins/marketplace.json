@@ -1,0 +1,12 @@
+{
+  "name": "nimbase",
+  "interface": { "displayName": "Nimbase" },
+  "plugins": [
+    {
+      "name": "nimbase",
+      "source": { "source": "local", "path": "./plugins/nimbase" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

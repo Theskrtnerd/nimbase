@@ -33,7 +33,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
       </>
     ),
     Claude:
-      "In Claude, open Customize, then Connectors, then Add custom connector.",
+      "Or in Claude, open Customize, then Connectors, then Add custom connector.",
     ChatGPT: "In ChatGPT, open Plugins, then Add custom MCP server.",
     Codex: (
       <>
@@ -75,6 +75,21 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
           </>
         ) : (
           <>
+            {agent === "Claude" && (
+              <Button
+                className="self-start"
+                onClick={() =>
+                  window.open(
+                    "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nimbase&connectorUrl=" +
+                      encodeURIComponent(address),
+                    "_blank",
+                    "noopener",
+                  )
+                }
+              >
+                Add to Claude
+              </Button>
+            )}
             <CommandBlock
               key={agent}
               command={commands[agent] ?? address}

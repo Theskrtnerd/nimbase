@@ -1,0 +1,16 @@
+{
+  "name": "nimbase",
+  "owner": {
+    "name": "Nimbase"
+  },
+  "metadata": {
+    "description": "A registry for a team's agent skills."
+  },
+  "plugins": [
+    {
+      "name": "nimbase",
+      "source": "./plugins/nimbase",
+      "description": "Find, use, save and share your team's agent skills."
+    }
+  ]
+}
