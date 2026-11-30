@@ -33,6 +33,7 @@ const session = {
   user: person,
   workspace,
   providers: ["github"],
+  emailLink: "log",
   devSignIn: false,
 };
 const detail = {
@@ -688,4 +689,76 @@ test("places the scrollable file list before the card and sharing panel", async 
   expect(layout.classList.contains("lg:flex-row")).toBe(true);
   expect(files.classList.contains("overflow-x-auto")).toBe(true);
   expect(files.nextElementSibling?.nextElementSibling?.tagName).toBe("ASIDE");
+});
+
+test.each([
+  ["/", "email"],
+  ["/join/token", "log"],
+  ["/login?client_id=fern&sig=a%2Bb", "email"],
+])("requests a sign-in link from %s", async (path, emailLink) => {
+  const { user, fetch } = open(path, {
+    session: {
+      ...session,
+      user: null,
+      workspace: null,
+      providers: [],
+      emailLink,
+    },
+    "POST auth/sign-in/magic-link": { status: true },
+  });
+  const email = await screen.findByLabelText("Email");
+  expect(screen.queryByText("or")).toBeNull();
+  expect(screen.queryByText("Continue as sample user")).toBeNull();
+  await user.type(email, person.email);
+  await user.click(await button("Continue with email"));
+  expect(
+    await screen.findByRole("heading", {
+      name: emailLink === "log" ? "Check the server log" : "Check your inbox",
+    }),
+  ).toBeTruthy();
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/auth/sign-in/magic-link",
+    expect.objectContaining({
+      body: JSON.stringify({
+        email: person.email,
+        callbackURL: path,
+        errorCallbackURL: "/",
+      }),
+    }),
+  );
+  expect(screen.getByRole("status").textContent).toBe(
+    emailLink === "log"
+      ? "Email is not set up on this server. The sign-in link is in the server log."
+      : `We sent a sign-in link to ${person.email}. It expires in 10 minutes.`,
+  );
+  await user.click(await button("Use another email"));
+  expect(screen.getByLabelText("Email")).toBeTruthy();
+});
+
+test("reports invalid links and preserves the address on delivery failure", async () => {
+  const { user } = open("/?error=INVALID_TOKEN", {
+    session: {
+      ...session,
+      user: null,
+      workspace: null,
+      providers: ["github", "google"],
+    },
+    "POST auth/sign-in/magic-link": Response.json({}, { status: 429 }),
+  });
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "That sign-in link is no longer valid. Request a new one.",
+  );
+  expect(
+    screen
+      .getAllByRole("button")
+      .slice(0, 2)
+      .map((button) => button.textContent),
+  ).toEqual(["Continue with Google", "Continue with GitHub"]);
+  const field = screen.getByLabelText<HTMLInputElement>("Email");
+  await user.type(field, person.email);
+  await user.click(await button("Continue with email"));
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Could not send a sign-in link. Try again.",
+  );
+  expect(field.value).toBe(person.email);
 });

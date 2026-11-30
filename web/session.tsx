@@ -1,10 +1,12 @@
+import googleLogo from "./components/google.svg";
+import githubLogo from "./components/github.png";
 import { createContext, useEffect, useRef, useState } from "react";
-import { useParams, useNavigate, Outlet } from "react-router";
+import { useParams, useLocation, useNavigate, Outlet } from "react-router";
 import { z } from "zod";
 import * as api from "../shared/skills";
 import { useAction } from "./lib/action";
 import { useResource, request } from "./lib/api";
-import { Card } from "./components/ui/card";
+import { AccessFrame, LegalLink } from "./components/access-frame";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 type Session = z.infer<typeof api.session>;
@@ -22,18 +24,16 @@ function Join({ token }: { token: string }) {
   const { data, error } = useResource(path, api.invitePreview);
   if (error)
     return (
-      <main className="grid min-h-dvh place-items-center">
-        <Card className="grid w-80 gap-4 p-6">
-          <p role="alert">
-            {error === "Invite not found."
-              ? "This invite link is no longer valid."
-              : error}
-          </p>
-          <Button asChild>
-            <a href="/">Go to Nimbase</a>
-          </Button>
-        </Card>
-      </main>
+      <AccessFrame>
+        <p role="alert">
+          {error === "Invite not found."
+            ? "This invite link is no longer valid."
+            : error}
+        </p>
+        <Button asChild>
+          <a href="/">Go to Nimbase</a>
+        </Button>
+      </AccessFrame>
     );
   return data ? (
     <SessionGate
@@ -48,6 +48,13 @@ function Join({ token }: { token: string }) {
 export function SessionGate({
   join,
 }: { join?: { path: string; name: string; callback: string } } = {}) {
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState(false);
+  const link = useAction();
+  const location = useLocation();
+  const callbackURL =
+    join?.callback ??
+    (location.pathname === "/login" ? "/login" + location.search : "/");
   const navigate = useNavigate();
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
@@ -103,118 +110,214 @@ export function SessionGate({
     );
   if (!session) return <p role="status">{error}</p>;
   return (
-    <main className="grid min-h-dvh place-items-center">
-      <Card className="grid w-80 gap-4 p-6">
-        <img alt="Nimbase" src="/mark.svg" className="size-6" />
-        <h1 className="text-title font-semibold">
-          {join
+    <AccessFrame>
+      <h1 className="text-title font-semibold">
+        {sent && !session.user
+          ? session.emailLink === "log"
+            ? "Check the server log"
+            : "Check your inbox"
+          : join
             ? "Join " + join.name
             : session.user
               ? "Name your workspace"
               : "Sign in to Nimbase"}
-        </h1>
-        {join && session.user ? (
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() =>
-              act(async () => {
-                await request(join.path + "/accept", api.workspace, "POST");
-                navigate("/", { replace: true });
-              })
-            }
-          >
-            Join
+      </h1>
+      {join && session.user ? (
+        <Button
+          variant="primary"
+          disabled={busy}
+          onClick={() =>
+            act(async () => {
+              await request(join.path + "/accept", api.workspace, "POST");
+              navigate("/", { replace: true });
+            })
+          }
+        >
+          Join
+        </Button>
+      ) : session.user ? (
+        <form
+          className="grid gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = new FormData(e.currentTarget).get("name");
+            void act(async () => {
+              const workspace = await request(
+                "workspaces",
+                api.workspace,
+                "POST",
+                { name },
+              );
+              setSession({ ...session, workspace });
+            });
+          }}
+        >
+          <div className="grid gap-2">
+            <label htmlFor="workspace-name">Workspace name</label>
+            <Input id="workspace-name" required name="name" />
+          </div>
+          <Button disabled={busy} variant="primary" type="submit">
+            Create
           </Button>
-        ) : session.user ? (
+        </form>
+      ) : sent ? (
+        <>
+          <p role="status" className="break-words">
+            {session.emailLink === "log"
+              ? "Email is not set up on this server. The sign-in link is in the server log."
+              : `We sent a sign-in link to ${email}. It expires in 10 minutes.`}
+          </p>
+          <Button
+            variant="bare"
+            className="justify-self-start"
+            onClick={() => setSent(false)}
+          >
+            Use another email
+          </Button>
+        </>
+      ) : (
+        <>
+          {[...session.providers]
+            .sort((a, b) => Number(b === "google") - Number(a === "google"))
+            .map((provider) => (
+              <Button
+                key={provider}
+                className="relative"
+                icon={
+                  provider === "github" ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-3 size-4 bg-current"
+                      style={{
+                        mask: `url(${githubLogo}) center / contain no-repeat`,
+                      }}
+                    />
+                  ) : (
+                    <img
+                      alt=""
+                      className="absolute left-3 size-4"
+                      src={googleLogo}
+                    />
+                  )
+                }
+                disabled={busy || link.busy}
+                onClick={() =>
+                  act(async () => {
+                    const { url } = await request(
+                      "auth/sign-in/social",
+                      z.object({ url: z.url() }),
+                      "POST",
+                      {
+                        provider,
+                        callbackURL,
+                      },
+                    );
+                    window.location.assign(url);
+                  })
+                }
+              >
+                Continue with {provider === "github" ? "GitHub" : "Google"}
+              </Button>
+            ))}
+          {session.providers.length > 0 && (
+            <div className="text-caption text-ink-faint flex items-center gap-3">
+              <span className="bg-line h-px flex-1" />
+              or
+              <span className="bg-line h-px flex-1" />
+            </div>
+          )}
           <form
-            className="grid gap-4"
+            className="grid gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              const name = new FormData(e.currentTarget).get("name");
-              void act(async () => {
-                const workspace = await request(
-                  "workspaces",
-                  api.workspace,
-                  "POST",
-                  { name },
-                );
-                setSession({ ...session, workspace });
+              void link.run(async () => {
+                try {
+                  await request(
+                    "auth/sign-in/magic-link",
+                    z.object({ status: z.literal(true) }),
+                    "POST",
+                    { email: email.trim(), callbackURL, errorCallbackURL: "/" },
+                  );
+                } catch {
+                  throw new Error("Could not send a sign-in link. Try again.");
+                }
+                setSent(true);
               });
             }}
           >
-            <Input required name="name" aria-label="Workspace name" />
-            <Button disabled={busy} variant="primary" type="submit">
-              Create
-            </Button>
-            <p className="text-caption text-ink-faint">
-              Signed in as {session.user.email}
-            </p>
+            <label htmlFor="email">Email</label>
+            <Input
+              id="email"
+              required
+              type="email"
+              autoComplete="email"
+              placeholder="you@company.com"
+              value={email}
+              disabled={link.busy || busy}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            {(link.error ||
+              new URLSearchParams(location.search).has("error")) && (
+              <p role="alert" className="text-danger">
+                {link.error ||
+                  "That sign-in link is no longer valid. Request a new one."}
+              </p>
+            )}
             <Button
-              variant="bare"
-              type="button"
-              disabled={busy}
-              onClick={signOut}
+              variant="primary"
+              type="submit"
+              disabled={busy || link.busy}
             >
-              Sign out
+              {link.busy ? "Sending link…" : "Continue with email"}
             </Button>
           </form>
-        ) : session.providers.length ? (
-          session.providers.map((provider) => (
-            <Button
-              key={provider}
-              disabled={busy}
-              onClick={() =>
-                act(async () => {
-                  const { url } = await request(
-                    "auth/sign-in/social",
-                    z.object({ url: z.url() }),
-                    "POST",
-                    {
-                      provider,
-                      callbackURL: join
-                        ? join.callback
-                        : location.pathname === "/login"
-                          ? "/login" + location.search
-                          : "/",
-                    },
-                  );
-                  window.location.assign(url);
-                })
-              }
-            >
-              Continue with {provider === "github" ? "GitHub" : "Google"}
-            </Button>
-          ))
-        ) : session.devSignIn ? null : (
-          <p>No sign-in provider is set up.</p>
-        )}
-        {!session.user && session.devSignIn && (
-          <Button
-            disabled={busy}
-            onClick={() =>
-              act(async () => {
-                await request(
-                  "auth/dev/sign-in",
-                  z.object({ id: z.string(), email: z.email() }),
-                  "POST",
-                  {},
-                );
-                setSession(await request("session", api.session));
-              })
-            }
-          >
-            Continue as sample user
-          </Button>
-        )}
-        {(error || actionError) && (
-          <p role="alert" className="text-danger">
-            {actionError === "Invite not found." && join
-              ? "This invite link is no longer valid."
-              : actionError || error}
+          <p className="text-caption text-ink-faint">
+            By continuing you agree to the <LegalLink>Terms</LegalLink> and{" "}
+            <LegalLink privacy>Privacy Policy</LegalLink>.
           </p>
-        )}
-      </Card>
-    </main>
+        </>
+      )}
+      {session.user && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-caption text-ink-faint">
+            Signed in as {session.user.email}
+          </p>
+          <Button
+            variant="bare"
+            type="button"
+            disabled={busy}
+            onClick={signOut}
+          >
+            Sign out
+          </Button>
+        </div>
+      )}
+      {!session.user && session.devSignIn && (
+        <Button
+          variant="bare"
+          disabled={busy || link.busy}
+          onClick={() =>
+            act(async () => {
+              await request(
+                "auth/dev/sign-in",
+                z.object({ id: z.string(), email: z.email() }),
+                "POST",
+                {},
+              );
+              setSession(await request("session", api.session));
+            })
+          }
+        >
+          Continue as sample user
+        </Button>
+      )}
+      {(error || actionError) && (
+        <p role="alert" className="text-danger">
+          {actionError === "Invite not found." && join
+            ? "This invite link is no longer valid."
+            : actionError || error}
+        </p>
+      )}
+    </AccessFrame>
   );
 }

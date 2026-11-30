@@ -7,6 +7,7 @@ import {
   text,
   boolean,
   integer,
+  bigint,
   timestamp,
   primaryKey,
   unique,
@@ -60,6 +61,12 @@ export const account = pgTable(
   },
   (t) => [unique().on(t.providerId, t.accountId)],
 );
+export const rateLimit = pgTable("rate_limit", {
+  id: id(),
+  key: text().notNull().unique(),
+  count: integer().notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
 export const verification = pgTable("verification", {
   id: id(),
   identifier: text().notNull(),

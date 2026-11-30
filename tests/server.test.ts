@@ -31,6 +31,7 @@ test("checks database health and anonymous session access", async () => {
   expect(await (await app.request("/api/session")).json()).toEqual({
     user: null,
     workspace: null,
+    emailLink: "log",
     devSignIn: false,
     providers: [],
   });
@@ -45,6 +46,7 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
   const mine = api.workspace.parse(await result.json());
   expect(await (await callum.request("session")).json()).toEqual({
     workspace: mine,
+    emailLink: "log",
     devSignIn: false,
     providers: [],
     user: {

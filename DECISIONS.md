@@ -12,7 +12,7 @@ Where the product and the infrastructure stand.
 - A web app to browse, create, edit, share and see history.
 - No desktop app.
 - The server makes no model calls. All AI work runs on the user's own agent.
-- Sign-in with GitHub and Google. One email is one account across both.
+- Sign-in with GitHub, Google or a link sent by email. One email is one account across all three.
 
 ## People
 
@@ -68,7 +68,8 @@ Where the product and the infrastructure stand.
 - Database: Postgres through Drizzle. PGlite runs in its place when `DATABASE_URL` is unset.
 - Skills are stored in Postgres by content hash. No object storage.
 - Sign-in: Better Auth.
-- Email: Resend. Without it, invites are still made and an admin copies each link.
+- Email: Resend. Without it, invites are still made and an admin copies each link, and sign-in links are printed in the server log.
+- Requests for a sign-in link are limited to five per client in ten minutes. Behind a reverse proxy, `TRUST_PROXY=true` reads the client address from the proxy.
 - Web: React, Vite, Tailwind, Radix and Lucide. The design rules are in `DESIGN.md`.
 - Checks: TypeScript, ESLint, Prettier and Vitest, run by `pnpm check`.
 - Address: `skills.nimbase.ai`, with the API under `/api`.
@@ -99,4 +100,3 @@ Next:
 - Usage tracking.
 - A personal version of a shared skill.
 - Belonging to more than one workspace.
-- A sign-in that needs no GitHub or Google app, for self-hosting.

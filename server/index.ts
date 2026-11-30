@@ -11,4 +11,14 @@ if (process.env.NODE_ENV === "production") {
   app.use("/*", serveStatic({ root: "dist/web" }));
   app.get("/*", serveStatic({ path: "dist/web/index.html" }));
 }
-serve({ fetch: app.fetch, port: env.PORT });
+serve({
+  fetch: (request, bindings) => {
+    if (env.TRUST_PROXY !== "true") {
+      const address = bindings.incoming.socket.remoteAddress;
+      if (address) request.headers.set("x-forwarded-for", address);
+      else request.headers.delete("x-forwarded-for");
+    }
+    return app.fetch(request, bindings);
+  },
+  port: env.PORT,
+});

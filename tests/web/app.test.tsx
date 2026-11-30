@@ -71,6 +71,7 @@ const session = {
   },
   workspace,
   providers: [],
+  emailLink: "log",
   devSignIn: false,
 };
 const detail = {

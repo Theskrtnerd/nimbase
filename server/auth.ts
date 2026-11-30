@@ -13,6 +13,8 @@ import {
   devAuthEnabled,
   devSignInPlugin,
 } from "./dev-sign-in.js";
+import { magicLink } from "better-auth/plugins";
+import { sendEmail, signInMessage, type Sender } from "./email.js";
 const reason = devAuthDisabledReason(env);
 if (authDisabledFlag(env.NIMBASE_AUTH_DISABLED) && reason)
   console.error("Dev sign-in disabled: " + reason);
@@ -33,7 +35,11 @@ const providers = {
     }),
 };
 export const configuredProviders = Object.keys(providers);
-export function createAuth(db: Database, config = env) {
+export function createAuth(
+  db: Database,
+  config = env,
+  sender: Sender | null = sendEmail,
+) {
   const resource = new URL("/mcp", config.APP_URL).href;
   const options: McpOptions = {
     resource,
@@ -61,9 +67,17 @@ export function createAuth(db: Database, config = env) {
       consentReferenceId: () => undefined,
     },
   };
-  return betterAuth({
+  const auth = betterAuth({
     plugins: [
       ...(devAuthEnabled(config) ? [devSignInPlugin(config)] : []),
+      magicLink({
+        expiresIn: 600,
+        storeToken: "hashed",
+        async sendMagicLink({ email, url }) {
+          if (sender) await sender(signInMessage(email, url));
+          else console.info(`Sign-in link for ${email}: ${url}`);
+        },
+      }),
       mcp(options),
       {
         id: "connector-token",
@@ -104,6 +118,29 @@ export function createAuth(db: Database, config = env) {
         },
       },
     ],
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user, ctx) => ({
+            data: {
+              ...user,
+              name:
+                ctx?.path === "/magic-link/verify"
+                  ? user.email.split("@")[0]
+                  : user.name,
+            },
+          }),
+        },
+      },
+    },
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      customRules: {
+        "/sign-in/magic-link": { window: 600, max: 5 },
+        "/**/*": false,
+      },
+    },
     baseURL: config.APP_URL,
     secret: config.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db.client, {
@@ -115,5 +152,8 @@ export function createAuth(db: Database, config = env) {
       accountLinking: { enabled: true },
     },
     socialProviders: providers,
+  });
+  return Object.assign(auth, {
+    emailLink: sender ? ("email" as const) : ("log" as const),
   });
 }

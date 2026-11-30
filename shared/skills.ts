@@ -70,6 +70,7 @@ export const session = z.object({
     .object({ id: z.string(), name: z.string(), email: z.email() })
     .nullable(),
   workspace: workspace.nullable(),
+  emailLink: z.enum(["email", "log"]),
   devSignIn: z.boolean(),
   providers: z.array(z.enum(["github", "google"])),
 });

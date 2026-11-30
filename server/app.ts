@@ -51,9 +51,10 @@ async function body<T>(c: Context, schema: z.ZodType<T>) {
 }
 export function createApp(
   database: Database,
-  auth = createAuth(database),
+  authentication?: ReturnType<typeof createAuth>,
   sender: Sender | null = sendEmail,
 ) {
+  const auth = authentication ?? createAuth(database, undefined, sender);
   const db: Db = database.client;
   const app = new Hono<{ Variables: { userId: string; access: Access } }>();
   async function currentWorkspace(userId: string) {
@@ -108,6 +109,7 @@ export function createApp(
         devSignIn: auth.options.plugins.some(
           (plugin) => plugin.id === "nimbase-dev-sign-in",
         ),
+        emailLink: auth.emailLink,
         providers: configuredProviders,
       }),
     );

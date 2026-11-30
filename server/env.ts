@@ -9,6 +9,7 @@ export const env = z
     NODE_ENV: z.string().optional(),
     NIMBASE_AUTH_DISABLED: z.string().optional(),
     NIMBASE_AUTH_DISABLED_AS: z.email().or(z.literal("")).optional(),
+    TRUST_PROXY: optional,
     RESEND_API_KEY: optional,
     EMAIL_FROM: optional,
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
