@@ -2,11 +2,17 @@
   "name": "nimbase",
   "version": "0.1.0",
   "description": "Find, use, save and share your team's agent skills.",
-  "author": { "name": "Nimbase" },
+  "author": {
+    "name": "Nimbase"
+  },
   "homepage": "https://skills.nimbase.ai",
+  "privacyPolicyUrl": "https://nimbase.ai/privacy",
   "license": "AGPL-3.0-only",
   "keywords": ["skills", "team", "registry", "mcp"],
   "mcpServers": {
-    "nimbase": { "type": "http", "url": "https://skills.nimbase.ai/mcp" }
+    "nimbase": {
+      "type": "http",
+      "url": "https://skills.nimbase.ai/mcp"
+    }
   }
 }

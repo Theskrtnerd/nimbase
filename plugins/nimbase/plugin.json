@@ -3,7 +3,10 @@
   "name": "nimbase",
   "version": "0.1.0",
   "description": "Find, use, save and share your team's agent skills.",
-  "author": { "name": "Nimbase", "url": "https://skills.nimbase.ai" },
+  "author": {
+    "name": "Nimbase",
+    "url": "https://skills.nimbase.ai"
+  },
   "homepage": "https://skills.nimbase.ai",
   "license": "AGPL-3.0-only",
   "keywords": ["skills", "team", "registry", "mcp"],
@@ -16,6 +19,8 @@
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
         "websiteURL": "https://skills.nimbase.ai",
+        "privacyPolicyURL": "https://nimbase.ai/privacy",
+        "termsOfServiceURL": "https://nimbase.ai/terms",
         "defaultPrompt": [
           "Which skills does my team have in Nimbase?",
           "Save what we just worked out as a team skill in Nimbase."
