@@ -129,7 +129,8 @@ function Team() {
   );
 }
 export function Welcome() {
-  const admin = useContext(Account)?.session.workspace?.role === "admin";
+  const session = useContext(Account)?.session;
+  const admin = session?.workspace?.role === "admin";
   const navigate = useNavigate();
   const [step, setStep] = useState<"Agent" | "Skills" | "Team">("Agent");
   const headings = {
@@ -138,7 +139,12 @@ export function Welcome() {
     Team: "Invite your team",
   };
   return (
-    <AccessFrame wide steps={admin ? setupSteps : undefined} current={step}>
+    <AccessFrame
+      legal={session?.legal}
+      wide
+      steps={admin ? setupSteps : undefined}
+      current={step}
+    >
       <h1 className="text-title font-semibold">{headings[step]}</h1>
       {step === "Agent" ? (
         <Agent

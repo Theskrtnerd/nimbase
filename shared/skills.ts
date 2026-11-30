@@ -66,6 +66,7 @@ export const people = z.array(
   }),
 );
 export const session = z.object({
+  legal: z.object({ terms: z.url(), privacy: z.url() }).nullable(),
   user: z
     .object({ id: z.string(), name: z.string(), email: z.email() })
     .nullable(),

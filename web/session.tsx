@@ -112,6 +112,7 @@ export function SessionGate({
   const resuming = ["/login", "/consent"].includes(location.pathname);
   return (
     <AccessFrame
+      legal={session.legal}
       steps={session.user && !join && !resuming ? setupSteps : undefined}
       current="Workspace"
     >
@@ -276,10 +277,14 @@ export function SessionGate({
               {link.busy ? "Sending link…" : "Continue with email"}
             </Button>
           </form>
-          <p className="text-caption text-ink-faint">
-            By continuing you agree to the <LegalLink>Terms</LegalLink> and{" "}
-            <LegalLink privacy>Privacy Policy</LegalLink>.
-          </p>
+          {session.legal && (
+            <p className="text-caption text-ink-faint">
+              By continuing you agree to the{" "}
+              <LegalLink href={session.legal.terms}>Terms</LegalLink> and{" "}
+              <LegalLink href={session.legal.privacy}>Privacy Policy</LegalLink>
+              .
+            </p>
+          )}
         </>
       )}
       {session.user && (

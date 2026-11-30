@@ -34,6 +34,7 @@ const session = {
   workspace,
   providers: ["github"],
   emailLink: "log",
+  legal: null,
   devSignIn: false,
 };
 const detail = {

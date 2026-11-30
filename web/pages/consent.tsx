@@ -12,7 +12,7 @@ export function ResumeAuthorization() {
   return null;
 }
 export function Consent() {
-  const workspace = useContext(Account)?.session.workspace;
+  const session = useContext(Account)?.session;
   const { data, error } = useResource(
     "consent" + location.search,
     consentDetails,
@@ -35,13 +35,13 @@ export function Consent() {
     }
   }
   return (
-    <AccessFrame>
+    <AccessFrame legal={session?.legal}>
       {data && (
         <>
           <h1 className="text-title font-semibold">Connect {data.name}</h1>
           <p>
             {data.name} will be able to read and change your skills in{" "}
-            {workspace?.name}.
+            {session?.workspace?.name}.
           </p>
           <p className="text-caption text-ink-faint">Returns to {data.host}</p>
           <Button

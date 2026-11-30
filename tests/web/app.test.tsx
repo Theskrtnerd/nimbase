@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  within,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 afterEach(() => {
@@ -72,6 +79,7 @@ const session = {
   workspace,
   providers: [],
   emailLink: "log",
+  legal: null,
   devSignIn: false,
 };
 const detail = {
@@ -131,7 +139,29 @@ test("lists configured sign-in providers", async () => {
   expect(
     await screen.findByRole("button", { name: "Continue with GitHub" }),
   ).toBeTruthy();
+  expect(screen.queryByText(/By continuing you agree/)).toBeNull();
+  expect(screen.queryByRole("contentinfo")).toBeNull();
   expect(screen.queryByText("Continue with Google")).toBeNull();
+});
+test("shows configured legal links in the agreement and footer", async () => {
+  const legal = {
+    terms: "https://example.org/terms",
+    privacy: "https://example.org/privacy",
+  };
+  serve({ ...session, user: null, workspace: null, legal });
+  await open();
+  const agreement = await screen.findByText(/By continuing you agree/);
+  const footer = screen.getByRole("contentinfo");
+  for (const section of [agreement, footer]) {
+    expect(
+      within(section).getByRole("link", { name: "Terms" }).getAttribute("href"),
+    ).toBe(legal.terms);
+    expect(
+      within(section)
+        .getByRole("link", { name: /Privacy/ })
+        .getAttribute("href"),
+    ).toBe(legal.privacy);
+  }
 });
 test("creates a workspace and lists its skills", async () => {
   const fetch = serve({ ...session, workspace: null }, [detail], []);

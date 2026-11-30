@@ -1,3 +1,4 @@
+import { env } from "./env.js";
 import { inviteMessage, sendEmail, type Sender } from "./email.js";
 import { randomBytes } from "node:crypto";
 import { zipSync, strToU8 } from "fflate";
@@ -104,6 +105,10 @@ export function createApp(
     }
     return c.json(
       api.session.parse({
+        legal:
+          env.TERMS_URL && env.PRIVACY_URL
+            ? { terms: env.TERMS_URL, privacy: env.PRIVACY_URL }
+            : null,
         user: account ?? null,
         workspace: account ? await currentWorkspace(account.id) : null,
         devSignIn: auth.options.plugins.some(

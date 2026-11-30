@@ -4,7 +4,8 @@ const optional = z.preprocess(
   (value) => (value === "" ? undefined : value),
   z.string().optional(),
 );
-export const env = z
+const optionalUrl = z.url().or(z.literal("")).optional();
+export const envSchema = z
   .object({
     NODE_ENV: z.string().optional(),
     NIMBASE_AUTH_DISABLED: z.string().optional(),
@@ -12,6 +13,8 @@ export const env = z
     TRUST_PROXY: optional,
     RESEND_API_KEY: optional,
     EMAIL_FROM: optional,
+    TERMS_URL: optionalUrl,
+    PRIVACY_URL: optionalUrl,
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     DATABASE_URL: z.url().or(z.literal("")).optional(),
     APP_URL: z.url().default("http://localhost:5173"),
@@ -31,4 +34,8 @@ export const env = z
     (value) => Boolean(value.RESEND_API_KEY) === Boolean(value.EMAIL_FROM),
     "Set RESEND_API_KEY and EMAIL_FROM together.",
   )
-  .parse(process.env);
+  .refine(
+    (value) => Boolean(value.TERMS_URL) === Boolean(value.PRIVACY_URL),
+    "Set TERMS_URL and PRIVACY_URL together.",
+  );
+export const env = envSchema.parse(process.env);

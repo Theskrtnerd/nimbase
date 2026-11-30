@@ -70,6 +70,7 @@ Where the product and the infrastructure stand.
 
 ## Infrastructure
 
+- Legal links are set by `TERMS_URL` and `PRIVACY_URL` and hidden when unset.
 - One TypeScript repo, one package. Node 22 and pnpm.
 - Server: Hono on Node.
 - Database: Postgres through Drizzle. PGlite runs in its place when `DATABASE_URL` is unset.

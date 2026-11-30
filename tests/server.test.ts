@@ -1,7 +1,7 @@
 import { unzipSync, strFromU8 } from "fflate";
 import { betterAuth } from "better-auth";
 import { randomBytes, createHash } from "node:crypto";
-import { env } from "../server/env.js";
+import { env, envSchema } from "../server/env.js";
 import { devAuthEnabled } from "../server/dev-sign-in.js";
 import { eq } from "drizzle-orm";
 import { vi, expect, test } from "vitest";
@@ -32,10 +32,34 @@ test("checks database health and anonymous session access", async () => {
     user: null,
     workspace: null,
     emailLink: "log",
+    legal: null,
     devSignIn: false,
     providers: [],
   });
   expect((await app.request("/api/skills")).status).toBe(401);
+});
+test.each(["TERMS_URL", "PRIVACY_URL"])("rejects %s alone", (key) => {
+  expect(
+    envSchema.safeParse({
+      ...env,
+      TERMS_URL: "",
+      PRIVACY_URL: "",
+      [key]: "https://example.org/legal",
+    }).success,
+  ).toBe(false);
+});
+test("returns configured legal links", async () => {
+  const terms = "https://example.org/terms";
+  const privacy = "https://example.org/privacy";
+  const previous = { TERMS_URL: env.TERMS_URL, PRIVACY_URL: env.PRIVACY_URL };
+  Object.assign(env, { TERMS_URL: terms, PRIVACY_URL: privacy });
+  try {
+    expect(await (await app.request("/api/session")).json()).toMatchObject({
+      legal: { terms, privacy },
+    });
+  } finally {
+    Object.assign(env, previous);
+  }
 });
 test("creates a workspace and saves isolated, numbered skill versions", async () => {
   const callum = await person("Callum Fraser", "callum@brackenmoor.example");
@@ -47,6 +71,7 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
   expect(await (await callum.request("session")).json()).toEqual({
     workspace: mine,
     emailLink: "log",
+    legal: null,
     devSignIn: false,
     providers: [],
     user: {

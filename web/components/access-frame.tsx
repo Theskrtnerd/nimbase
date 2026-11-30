@@ -1,16 +1,18 @@
+import type { z } from "zod";
+import type { session } from "../../shared/skills";
 import type { ReactNode } from "react";
 
 export function LegalLink({
-  privacy,
+  href,
   children,
 }: {
-  privacy?: boolean;
+  href: string;
   children: ReactNode;
 }) {
   return (
     <a
       className="underline"
-      href={privacy ? "https://nimbase.ai/privacy" : "https://nimbase.ai/terms"}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
     >
@@ -23,11 +25,13 @@ export function AccessFrame({
   children,
   steps,
   current,
+  legal,
   wide,
 }: {
   children: ReactNode;
   steps?: readonly string[];
   current?: string;
+  legal?: z.infer<typeof session>["legal"];
   wide?: boolean;
 }) {
   return (
@@ -76,10 +80,12 @@ export function AccessFrame({
           {children}
         </div>
       </main>
-      <footer className="text-caption text-ink-faint flex min-h-16 items-center gap-4">
-        © 2026 Nimbase <LegalLink privacy>Privacy</LegalLink>
-        <LegalLink>Terms</LegalLink>
-      </footer>
+      {legal && (
+        <footer className="text-caption text-ink-faint flex min-h-16 items-center gap-4">
+          © 2026 Nimbase <LegalLink href={legal.privacy}>Privacy</LegalLink>
+          <LegalLink href={legal.terms}>Terms</LegalLink>
+        </footer>
+      )}
     </div>
   );
 }
