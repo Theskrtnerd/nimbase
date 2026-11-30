@@ -1,6 +1,6 @@
 {
   "name": "nimbase",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -72,7 +72,8 @@
     "test": "vitest run",
     "check": "prettier --check . && eslint . && tsc && vitest run && vite build && tsc -p tsconfig.build.json",
     "db:migrate": "node --env-file-if-exists=.env --import tsx server/db/migrate.ts",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "pack:cli": "tsc -p tsconfig.build.json && node cli/pack.mjs"
   },
   "prettier": {
     "plugins": [
