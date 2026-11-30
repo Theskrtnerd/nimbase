@@ -18,15 +18,63 @@ export function LegalLink({
     </a>
   );
 }
-export function AccessFrame({ children }: { children: ReactNode }) {
+export const setupSteps = ["Workspace", "Agent", "Skills", "Team"] as const;
+export function AccessFrame({
+  children,
+  steps,
+  current,
+  wide,
+}: {
+  children: ReactNode;
+  steps?: readonly string[];
+  current?: string;
+  wide?: boolean;
+}) {
   return (
     <div className="bg-paper text-ink flex min-h-dvh flex-col px-6">
-      <header className="flex h-16 items-center gap-2 font-semibold">
-        <img alt="" src="/mark.svg" className="size-6" />
-        Nimbase
+      <header className="flex min-h-16 flex-wrap items-center gap-2 font-semibold">
+        <span className="flex items-center gap-2">
+          <img alt="" src="/mark.svg" className="size-6" />
+          Nimbase
+        </span>
+        {steps && (
+          <ol
+            aria-label="Setup steps"
+            className="text-caption ml-auto flex gap-2 font-normal"
+          >
+            {steps.map((step, i) => (
+              <li
+                key={step}
+                aria-current={current === step ? "step" : undefined}
+                className={
+                  current === step ? "text-ink font-semibold" : "text-ink-faint"
+                }
+              >
+                {i > 0 && (
+                  <span aria-hidden="true" className="text-ink-faint mr-2">
+                    ·
+                  </span>
+                )}
+                {step}
+              </li>
+            ))}
+          </ol>
+        )}
       </header>
-      <main className="grid flex-1 place-items-center py-8">
-        <div className="grid w-full max-w-[352px] gap-4">{children}</div>
+      <main
+        className={
+          "grid flex-1 justify-items-center py-8 " +
+          (wide ? "items-start sm:pt-16" : "items-center")
+        }
+      >
+        <div
+          className={
+            "grid w-full grid-cols-[minmax(0,1fr)] gap-4 " +
+            (wide ? "max-w-[632px]" : "max-w-[352px]")
+          }
+        >
+          {children}
+        </div>
       </main>
       <footer className="text-caption text-ink-faint flex min-h-16 items-center gap-4">
         © 2026 Nimbase <LegalLink privacy>Privacy</LegalLink>

@@ -10,6 +10,29 @@ export function deliveryError(unsent: string[]) {
     "Couldn't email " + unsent.join(", ") + ". Copy their link from the list."
   );
 }
+export function sendInvites(emails: string) {
+  return request("invites", inviteResult, "POST", {
+    emails: emails.split(/[,\s]+/).filter(Boolean),
+  });
+}
+export function InviteEmails({
+  emails,
+  setEmails,
+}: {
+  emails: string;
+  setEmails: (value: string) => void;
+}) {
+  return (
+    <label className="flex flex-col gap-2">
+      Emails
+      <Textarea
+        placeholder="name@company.com, name@company.com"
+        value={emails}
+        onChange={(e) => setEmails(e.target.value)}
+      />
+    </label>
+  );
+}
 export function Invite({
   close,
   refresh,
@@ -21,9 +44,7 @@ export function Invite({
   const action = useAction();
   function send() {
     return action.run(async () => {
-      const { unsent } = await request("invites", inviteResult, "POST", {
-        emails: emails.split(/[,\s]+/).filter(Boolean),
-      });
+      const { unsent } = await sendInvites(emails);
       refresh();
       if (unsent.length) throw new Error(deliveryError(unsent));
       close();
@@ -32,14 +53,7 @@ export function Invite({
   return (
     <Dialog open onOpenChange={close}>
       <DialogContent title="Invite people">
-        <label className="flex flex-col gap-2">
-          Emails
-          <Textarea
-            placeholder="name@company.com, name@company.com"
-            value={emails}
-            onChange={(e) => setEmails(e.target.value)}
-          />
-        </label>
+        <InviteEmails emails={emails} setEmails={setEmails} />
         {action.error && (
           <p role="alert" className="text-danger">
             {action.error}

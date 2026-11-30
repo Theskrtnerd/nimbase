@@ -1,3 +1,4 @@
+import { Welcome } from "./pages/welcome";
 import { Stacks, StackPage } from "./pages/stack";
 import { PageHeader } from "./components/page-header";
 import { lazy, Suspense } from "react";
@@ -69,6 +70,7 @@ export function App() {
       />
       <Route path="/join/:token" element={<JoinGate />} />
       <Route element={<SessionGate />}>
+        <Route path="/welcome" element={<Welcome />} />
         <Route path="/consent" element={<Consent />} />
         <Route path="/login" element={<ResumeAuthorization />} />
         <Route element={<AppShell />}>

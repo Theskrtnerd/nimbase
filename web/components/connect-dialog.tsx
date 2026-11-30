@@ -18,7 +18,7 @@ const options = [
   icon: <AgentLogo name={title} />,
 }));
 
-export function ConnectDialog({ onClose }: { onClose: () => void }) {
+export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
   const [agent, setAgent] = useState("Claude Code");
   const address = window.location.origin + "/mcp";
   const commands: Record<string, string> = {
@@ -43,6 +43,65 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
     "Other agent": "Add this address as a remote MCP server.",
   };
   return (
+    <>
+      <ChoiceCard
+        aria-label="Agent"
+        className={
+          (responsive ? "sm:grid-cols-2" : "grid-cols-2") +
+          " [&_button>svg]:size-4.5"
+        }
+        options={options}
+        value={agent}
+        onValueChange={setAgent}
+      />
+      {agent === "Cursor" ? (
+        <>
+          <Button
+            className="self-start"
+            onClick={() =>
+              window.open(
+                "cursor://anysphere.cursor-deeplink/mcp/install?name=nimbase&config=" +
+                  encodeURIComponent(btoa(JSON.stringify({ url: address }))),
+                "_self",
+              )
+            }
+          >
+            Add to Cursor
+          </Button>
+          <CommandBlock command={address} prompt={false} />
+        </>
+      ) : (
+        <>
+          {agent === "Claude" && (
+            <Button
+              className="self-start"
+              onClick={() =>
+                window.open(
+                  "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nimbase&connectorUrl=" +
+                    encodeURIComponent(address),
+                  "_blank",
+                  "noopener",
+                )
+              }
+            >
+              Add to Claude
+            </Button>
+          )}
+          <CommandBlock
+            key={agent}
+            command={commands[agent] ?? address}
+            prompt={Boolean(commands[agent])}
+          />
+          <p className="text-label text-ink-soft">
+            {guidance[agent as keyof typeof guidance]}
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+export function ConnectDialog({ onClose }: { onClose: () => void }) {
+  return (
     <Dialog
       open
       onOpenChange={(open) => {
@@ -50,56 +109,7 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
       }}
     >
       <DialogContent title="Connect an agent" size="wide">
-        <ChoiceCard
-          aria-label="Agent"
-          className="grid-cols-2 [&_button>svg]:size-4.5"
-          options={options}
-          value={agent}
-          onValueChange={setAgent}
-        />
-        {agent === "Cursor" ? (
-          <>
-            <Button
-              className="self-start"
-              onClick={() =>
-                window.open(
-                  "cursor://anysphere.cursor-deeplink/mcp/install?name=nimbase&config=" +
-                    encodeURIComponent(btoa(JSON.stringify({ url: address }))),
-                  "_self",
-                )
-              }
-            >
-              Add to Cursor
-            </Button>
-            <CommandBlock command={address} prompt={false} />
-          </>
-        ) : (
-          <>
-            {agent === "Claude" && (
-              <Button
-                className="self-start"
-                onClick={() =>
-                  window.open(
-                    "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nimbase&connectorUrl=" +
-                      encodeURIComponent(address),
-                    "_blank",
-                    "noopener",
-                  )
-                }
-              >
-                Add to Claude
-              </Button>
-            )}
-            <CommandBlock
-              key={agent}
-              command={commands[agent] ?? address}
-              prompt={Boolean(commands[agent])}
-            />
-            <p className="text-label text-ink-soft">
-              {guidance[agent as keyof typeof guidance]}
-            </p>
-          </>
-        )}
+        <AgentChooser />
         <DialogFooter className="justify-end">
           <Button onClick={onClose}>Done</Button>
         </DialogFooter>

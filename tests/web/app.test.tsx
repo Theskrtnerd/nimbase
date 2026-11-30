@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 afterEach(() => {
@@ -88,7 +88,12 @@ const detail = {
     { path: "example.txt", content: "Meeting agenda" },
   ],
 };
-function serve(login: unknown, rows: unknown[] = []) {
+function serve(
+  login: unknown,
+  rows: unknown[] = [],
+  connected = [{ name: "Claude Code", lastUsedAt: new Date().toISOString() }],
+  unsent: string[] = [],
+) {
   const fetch = vi.fn(async (path: string, options: RequestInit) => {
     if (path === "/api/people")
       return Response.json([{ ...session.user, role: "admin" }]);
@@ -96,10 +101,10 @@ function serve(login: unknown, rows: unknown[] = []) {
       login = { ...session, user: null, workspace: null };
       return Response.json({ success: true });
     }
-    if (path === "/api/agents")
-      return Response.json([
-        { name: "Claude Code", lastUsedAt: new Date().toISOString() },
-      ]);
+    if (path === "/api/agents") return Response.json(connected);
+    if (path === "/api/skills?created=me") return Response.json(rows);
+    if (path === "/api/invites" && options.method === "POST")
+      return Response.json({ email: true, invites: [], unsent });
     if (path === "/api/session") return Response.json(login);
     if (path === "/api/workspaces") return Response.json(workspace);
     if (path === "/api/skills" && options.method === "GET")
@@ -111,10 +116,10 @@ function serve(login: unknown, rows: unknown[] = []) {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
-async function open() {
+async function open(path = "/") {
   const { App } = await import("../../web/app");
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <App />
     </MemoryRouter>,
   );
@@ -129,10 +134,19 @@ test("lists configured sign-in providers", async () => {
   expect(screen.queryByText("Continue with Google")).toBeNull();
 });
 test("creates a workspace and lists its skills", async () => {
-  const fetch = serve({ ...session, workspace: null }, [detail]);
+  const fetch = serve({ ...session, workspace: null }, [detail], []);
   const user = await open();
   await user.type(await screen.findByRole("textbox"), "Brackenmoor");
   await user.click(screen.getByRole("button", { name: "Create" }));
+  await screen.findByRole("heading", { name: "Connect your agent" });
+  const indicator = screen.getByRole("list", { name: "Setup steps" });
+  expect(indicator.textContent).toBe("Workspace·Agent·Skills·Team");
+  expect(
+    indicator.querySelector('[aria-current="step"]')?.textContent,
+  ).toContain("Agent");
+  await user.click(screen.getByRole("button", { name: "Skip" }));
+  await screen.findByRole("heading", { name: "Invite your team" });
+  await user.click(screen.getByRole("button", { name: "Skip" }));
   expect(await screen.findByRole("link", { name: "draft" })).toBeTruthy();
   expect(fetch).toHaveBeenCalledWith(
     "/api/workspaces",
@@ -363,4 +377,86 @@ test("signs out from the account menu", async () => {
   expect(
     await screen.findByRole("heading", { name: "Sign in to Nimbase" }),
   ).toBeTruthy();
+});
+test("polls for an agent and the first created skill", async () => {
+  const connected: { name: string; lastUsedAt: string }[] = [];
+  const rows: (typeof detail)[] = [];
+  serve(session, rows, connected);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const user = await open("/welcome");
+    await screen.findByRole("button", { name: "Skip" });
+    connected.push({
+      name: "Claude Code",
+      lastUsedAt: new Date().toISOString(),
+    });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("status").textContent).toBe(
+      "Claude Code connected",
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText(
+      "Save my skills to Nimbase and let the whole workspace use them.",
+    );
+    rows.push(detail);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByText("draft")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Invite your team" });
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+test.each([false, true])(
+  "sends onboarding invites with partial delivery %s",
+  async (partial) => {
+    const emails = ["a@example.com", "b@example.com"];
+    const fetch = serve(session, [], [], partial ? [emails[1]] : []);
+    const user = await open("/welcome");
+    await user.click(await screen.findByRole("button", { name: "Skip" }));
+    await user.type(screen.getByLabelText("Emails"), emails.join(", "));
+    await user.click(screen.getByRole("button", { name: "Send invites" }));
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/invites",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ emails }),
+      }),
+    );
+    if (partial) {
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "Couldn't email b@example.com. Copy their link in People.",
+      );
+      await user.click(screen.getByRole("button", { name: "Continue" }));
+    }
+    await screen.findByRole("heading", {
+      name: partial ? "People" : "All skills",
+    });
+  },
+);
+test("members skip agent setup directly to all skills", async () => {
+  serve({ ...session, workspace: { ...workspace, role: "member" } }, [], []);
+  const user = await open("/welcome");
+  await screen.findByRole("heading", { name: "Connect your agent" });
+  expect(screen.queryByLabelText("Setup steps")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Skip" }));
+  await screen.findByRole("heading", { name: "All skills" });
+});
+test("workspace creation resumes agent sign-in", async () => {
+  const replace = vi.fn();
+  vi.stubGlobal("location", {
+    ...location,
+    search: "?client_id=sample",
+    replace,
+  });
+  serve({ ...session, workspace: null });
+  const user = await open("/login?client_id=sample");
+  await user.type(await screen.findByRole("textbox"), "Vale");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() =>
+    expect(replace).toHaveBeenCalledWith(
+      "/api/auth/oauth2/authorize?client_id=sample",
+    ),
+  );
 });

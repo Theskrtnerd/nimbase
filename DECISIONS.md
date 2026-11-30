@@ -14,6 +14,13 @@ Where the product and the infrastructure stand.
 - The server makes no model calls. All AI work runs on the user's own agent.
 - Sign-in with GitHub, Google or a link sent by email. One email is one account across all three.
 
+## Onboarding
+
+- A new admin names the workspace, then connects an agent, adds skills and invites the team. Every step can be skipped.
+- A person who joins by invite connects an agent.
+- Skills come in by asking the connected agent to save them and share them with the workspace.
+- The steps show once, right after the workspace is made or joined. Nothing is stored.
+
 ## People
 
 - A workspace has two roles: Admin and Member.

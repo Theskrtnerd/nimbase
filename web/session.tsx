@@ -6,7 +6,7 @@ import { z } from "zod";
 import * as api from "../shared/skills";
 import { useAction } from "./lib/action";
 import { useResource, request } from "./lib/api";
-import { AccessFrame, LegalLink } from "./components/access-frame";
+import { AccessFrame, LegalLink, setupSteps } from "./components/access-frame";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 type Session = z.infer<typeof api.session>;
@@ -109,8 +109,12 @@ export function SessionGate({
       </Account.Provider>
     );
   if (!session) return <p role="status">{error}</p>;
+  const resuming = ["/login", "/consent"].includes(location.pathname);
   return (
-    <AccessFrame>
+    <AccessFrame
+      steps={session.user && !join && !resuming ? setupSteps : undefined}
+      current="Workspace"
+    >
       <h1 className="text-title font-semibold">
         {sent && !session.user
           ? session.emailLink === "log"
@@ -129,7 +133,7 @@ export function SessionGate({
           onClick={() =>
             act(async () => {
               await request(join.path + "/accept", api.workspace, "POST");
-              navigate("/", { replace: true });
+              navigate("/welcome", { replace: true });
             })
           }
         >
@@ -149,6 +153,7 @@ export function SessionGate({
                 { name },
               );
               setSession({ ...session, workspace });
+              if (!resuming) navigate("/welcome", { replace: true });
             });
           }}
         >

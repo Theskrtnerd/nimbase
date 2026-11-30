@@ -221,7 +221,9 @@ test("joins a workspace", async () => {
     "POST invites/token/accept": workspace,
   });
   await user.click(await button("Join"));
-  expect(await screen.findByText("No skills yet.")).toBeTruthy();
+  expect(
+    await screen.findByRole("heading", { name: "Connect your agent" }),
+  ).toBeTruthy();
 });
 test("join displays a workspace conflict", async () => {
   const { user } = open("/join/token", {

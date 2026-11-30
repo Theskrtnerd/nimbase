@@ -6,9 +6,14 @@ import { Button } from "./button";
 export function CommandBlock({
   command,
   prompt = true,
+  wrap = false,
   className,
   ...props
-}: ComponentProps<"div"> & { command: string; prompt?: boolean }) {
+}: ComponentProps<"div"> & {
+  command: string;
+  prompt?: boolean;
+  wrap?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -22,13 +27,16 @@ export function CommandBlock({
     <div
       className={cn(
         "rounded-track bg-code text-label text-code-ink shadow-code",
-        "flex h-9 items-center gap-2 pr-2 pl-3 font-mono",
+        "flex min-h-9 items-center gap-2 pr-2 pl-3 font-mono",
+        wrap && "py-2",
         className,
       )}
       {...props}
     >
       {prompt && <span className="text-prompt">$</span>}
-      <code className="flex-1 truncate">{command}</code>
+      <code className={cn("min-w-0 flex-1", !wrap && "truncate")}>
+        {command}
+      </code>
       <Button
         variant="bare"
         className="bg-copy-fill text-caption text-code-ink hover:bg-copy-fill h-5.5 font-sans"
