@@ -271,6 +271,7 @@ async function connection(
         token_endpoint_auth_method: "none",
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
+        scope: discovery.scopes_supported.join(" "),
       }),
     }),
   );
@@ -282,7 +283,7 @@ async function connection(
     response_type: "code",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
-    scope: "offline_access",
+    scope: discovery.scopes_supported.join(" "),
     resource,
     state: "test",
   }).toString();

@@ -48,6 +48,7 @@ export function createAuth(
     consentPage: "/consent",
     disableJwtPlugin: true,
     scopes: ["openid", "offline_access"],
+    advertisedMetadata: { scopes_supported: ["offline_access"] },
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
     allowInsecureRedirectUri: (url) =>

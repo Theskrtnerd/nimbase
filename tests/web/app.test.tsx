@@ -246,7 +246,9 @@ test("connects each agent from the sidebar using the current origin", async () =
   await user.click(screen.getByRole("button", { name: "Connect an agent" }));
   const address = location.origin + "/mcp";
   expect(
-    screen.getByText("claude mcp add --transport http nimbase " + address),
+    screen.getByText(
+      "claude mcp add --scope user --transport http nimbase " + address,
+    ),
   ).toBeTruthy();
   for (const name of ["Claude *Web", "ChatGPT", "Codex", "Other agent"]) {
     await user.click(

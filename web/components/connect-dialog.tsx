@@ -22,7 +22,8 @@ export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
   const [agent, setAgent] = useState("Claude Code");
   const address = window.location.origin + "/mcp";
   const commands: Record<string, string> = {
-    "Claude Code": "claude mcp add --transport http nimbase " + address,
+    "Claude Code":
+      "claude mcp add --scope user --transport http nimbase " + address,
     Codex: "codex mcp add nimbase --url " + address,
   };
   const guidance = {
