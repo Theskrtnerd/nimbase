@@ -7,6 +7,9 @@ import type { Database } from "../db/client.js";
 import { agentConnection, oauthClient } from "../db/schema.js";
 import { SkillError } from "../skills.js";
 import { handleMcp } from "./server.js";
+function agentName(name: string | null) {
+  return name?.replace(/\s*\([^()]*\)$/, "") || "Unknown client";
+}
 export async function connector(
   database: Database,
   auth: ReturnType<typeof createAuth>,
@@ -23,7 +26,7 @@ export async function connector(
         .where(eq(oauthClient.clientId, identity.clientId))
     : [];
   if (!identity || !client || client.disabled) return null;
-  const name = client.name ?? "Unknown client";
+  const name = agentName(client.name);
   await db
     .insert(agentConnection)
     .values({ ...identity, name })
@@ -139,7 +142,7 @@ export function connectorRoutes(
       throw new SkillError(400, "Invalid authorization request.");
     c.header("Cache-Control", "no-store");
     return c.json({
-      name: client.name ?? "Unknown client",
+      name: agentName(client.name),
       host: new URL(uri).host,
     });
   });

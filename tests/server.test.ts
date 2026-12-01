@@ -242,7 +242,7 @@ test("guards request origin and reuses the sample identity with a session cookie
 async function connection(
   send: typeof fetch,
   cookie: string,
-  clientName = "Claude Code",
+  clientName = "Claude Code (nimbase)",
 ) {
   const origin = "http://localhost:5173";
   const resource = origin + "/mcp";
