@@ -1,7 +1,12 @@
+import { publicArchive } from "./public-import.js";
+import { rateLimit } from "./db/schema.js";
+import { github, installState, validState, matches } from "./github.js";
+import { syncRepo, disconnectRepo } from "./github-sync.js";
+import { githubRepo, githubInstallation } from "./db/schema.js";
 import { upload } from "./uploads.js";
 import { env } from "./env.js";
 import { inviteMessage, sendEmail, type Sender } from "./email.js";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { zipSync, strToU8 } from "fflate";
 import { bodyLimit } from "hono/body-limit";
 import { Hono, type Context } from "hono";
@@ -34,6 +39,7 @@ import {
   publicSkill,
   skillPermission,
   requireEdit,
+  requireLocal,
   lockWorkspace,
   type Db,
   listSkills,
@@ -56,6 +62,7 @@ export function createApp(
   database: Database,
   authentication?: ReturnType<typeof createAuth>,
   sender: Sender | null = sendEmail,
+  fetcher: typeof fetch = fetch,
 ) {
   const auth = authentication ?? createAuth(database, undefined, sender);
   const db: Db = database.client;
@@ -89,6 +96,9 @@ export function createApp(
     });
   const smallBody = limitBody(64 * 1024);
   const largeBody = limitBody(4 * 1024 * 1024);
+  app.use("/api/github/*", async (c, next) =>
+    env.GITHUB_APP_ID ? next() : c.notFound(),
+  );
   app.use("/api/*", (c, next) => {
     if (c.req.path.startsWith("/api/uploads/")) return next();
     return (/^\/api\/auth(?:\/|$)/.test(c.req.path) ? smallBody : largeBody)(
@@ -117,6 +127,67 @@ export function createApp(
     if (identity) c.set("userId", identity.userId);
     return next();
   });
+  const client = github(fetcher);
+  app.post("/api/github/webhook", async (c) => {
+    const body = Buffer.from(await c.req.arrayBuffer());
+    if (
+      !matches(
+        c.req.header("x-hub-signature-256") ?? "",
+        "sha256=" +
+          createHmac("sha256", env.GITHUB_WEBHOOK_SECRET!)
+            .update(body)
+            .digest("hex"),
+      )
+    )
+      return c.body(null, 401);
+    const event = c.req.header("x-github-event"),
+      payload = JSON.parse(body.toString());
+    const installationId = String(payload.installation?.id);
+    const pending: { id: string; workspaceId: string }[] = [];
+    await db.transaction(async (tx) => {
+      const [installation] = await tx
+        .select()
+        .from(githubInstallation)
+        .where(eq(githubInstallation.id, installationId));
+      if (!installation) return;
+      await lockWorkspace(tx, installation.workspaceId);
+      const repos = await tx
+        .select()
+        .from(githubRepo)
+        .where(eq(githubRepo.installationId, installationId));
+      for (const repo of repos) {
+        if (
+          (event === "installation" && payload.action === "deleted") ||
+          (event === "installation_repositories" &&
+            payload.repositories_removed?.some(
+              (r: { id: number }) => String(r.id) === repo.repoId,
+            ))
+        )
+          await disconnectRepo(tx, repo.id);
+        else if (repo.repoId === String(payload.repository?.id)) {
+          if (
+            event === "push" &&
+            payload.ref ===
+              "refs/heads/" +
+                (payload.repository.default_branch ?? repo.defaultBranch)
+          )
+            pending.push(repo);
+          if (event === "repository" && payload.action === "renamed")
+            await tx
+              .update(githubRepo)
+              .set({ fullName: payload.repository.full_name })
+              .where(eq(githubRepo.id, repo.id));
+        }
+      }
+      if (event === "installation" && payload.action === "deleted")
+        await tx
+          .delete(githubInstallation)
+          .where(eq(githubInstallation.id, installationId));
+    });
+    for (const repo of pending)
+      await syncRepo(db, client, repo.id, repo.workspaceId);
+    return c.body(null, 204);
+  });
   app.post("/api/uploads/:token", (c) =>
     upload(
       db,
@@ -144,6 +215,7 @@ export function createApp(
     }
     return c.json(
       api.session.parse({
+        githubEnabled: Boolean(env.GITHUB_APP_ID),
         legal:
           env.TERMS_URL && env.PRIVACY_URL
             ? { terms: env.TERMS_URL, privacy: env.PRIVACY_URL }
@@ -207,6 +279,8 @@ export function createApp(
     )
       throw new SkillError(403, "Invalid origin.");
     const uid = c.get("userId") ?? login?.user.id;
+    if (!uid && c.req.path === "/api/github/callback")
+      return c.redirect("/settings?github=failed");
     if (!uid) return c.json({ message: "Sign in first." }, 401);
     c.set("userId", uid);
     await next();
@@ -276,6 +350,204 @@ export function createApp(
       throw new SkillError(403, "Admin access required.");
     return row;
   }
+  app.get("/api/github/install", async (c) =>
+    db.transaction(async (tx) => {
+      const member = await memberContext(tx, c.get("userId"), true);
+      return c.redirect(
+        "https://github.com/apps/" +
+          encodeURIComponent(env.GITHUB_APP_SLUG!) +
+          "/installations/new?state=" +
+          installState(member),
+      );
+    }),
+  );
+  app.get("/api/github/callback", async (c) => {
+    try {
+      const outcome = await (async () => {
+        const member = await db.transaction((tx) =>
+          memberContext(tx, c.get("userId"), true),
+        );
+        const q = c.req.query();
+        if (!validState(q.state ?? "", member)) return "failed";
+        if (q.setup_action === "request") return "pending";
+        if (!q.code || !/^\d+$/.test(q.installation_id)) return "failed";
+        const account = await client.authorized(q.code, q.installation_id);
+        if (!account) return "failed";
+        return db.transaction(async (tx) => {
+          const now = await memberContext(tx, c.get("userId"), true);
+          if (now.workspaceId !== member.workspaceId) return "failed";
+          await tx
+            .insert(githubInstallation)
+            .values({
+              id: q.installation_id,
+              account,
+              workspaceId: member.workspaceId,
+              connectedBy: member.userId,
+            })
+            .onConflictDoNothing();
+          const [record] = await tx
+            .select()
+            .from(githubInstallation)
+            .where(eq(githubInstallation.id, q.installation_id));
+          return record.workspaceId === member.workspaceId
+            ? "connected"
+            : "failed";
+        });
+      })();
+      return c.redirect("/settings?github=" + outcome);
+    } catch {
+      return c.redirect("/settings?github=failed");
+    }
+  });
+  async function repoRows(
+    installation: typeof githubInstallation.$inferSelect,
+  ) {
+    const visible = await client.repos(await client.token(installation.id));
+    const connected = await db
+      .select()
+      .from(githubRepo)
+      .where(
+        and(
+          eq(githubRepo.installationId, installation.id),
+          eq(githubRepo.workspaceId, installation.workspaceId),
+        ),
+      );
+    const counts = await db
+      .select({ id: skill.repoId, n: count() })
+      .from(skill)
+      .where(eq(skill.workspaceId, installation.workspaceId))
+      .groupBy(skill.repoId);
+    return visible.map((repo) => {
+      const row = connected.find((r) => r.repoId === String(repo.id));
+      return {
+        repoId: String(repo.id),
+        installationId: installation.id,
+        account: installation.account,
+        fullName: repo.full_name,
+        private: repo.private,
+        defaultBranch: repo.default_branch,
+        connected: Boolean(row),
+        id: row?.id ?? null,
+        skillCount: counts.find((c) => c.id === row?.id)?.n ?? 0,
+        syncedAt: row?.syncedAt ?? null,
+        problems: row?.problems ?? null,
+      };
+    });
+  }
+  app.get("/api/github/repos", async (c) => {
+    const member = await db.transaction((tx) =>
+      memberContext(tx, c.get("userId"), true),
+    );
+    const installs = await db
+      .select()
+      .from(githubInstallation)
+      .where(eq(githubInstallation.workspaceId, member.workspaceId));
+    return c.json(
+      await Promise.all(
+        installs.map(async (i) => ({
+          installationId: i.id,
+          account: i.account,
+          repos: await repoRows(i),
+        })),
+      ),
+    );
+  });
+  app.post("/api/github/repos", async (c) => {
+    const input = await body(
+      c,
+      z.object({ installationId: z.string(), repoId: z.string() }),
+    );
+
+    const member = await db.transaction((tx) =>
+      memberContext(tx, c.get("userId"), true),
+    );
+    const [installation] = await db
+      .select()
+      .from(githubInstallation)
+      .where(
+        and(
+          eq(githubInstallation.id, input.installationId),
+          eq(githubInstallation.workspaceId, member.workspaceId),
+        ),
+      );
+    if (!installation) throw new SkillError(404, "Installation not found.");
+    const visible = (await repoRows(installation)).find(
+      (r) => r.repoId === input.repoId,
+    );
+    if (!visible) throw new SkillError(404, "Repository not found.");
+    const id = await db.transaction(async (tx) => {
+      const now = await memberContext(tx, c.get("userId"), true);
+      const [linked] = await tx
+        .select()
+        .from(githubInstallation)
+        .where(
+          and(
+            eq(githubInstallation.id, input.installationId),
+            eq(githubInstallation.workspaceId, now.workspaceId),
+          ),
+        );
+      if (!linked || now.workspaceId !== member.workspaceId)
+        throw new SkillError(404, "Installation not found.");
+      const [repo] = await tx
+        .insert(githubRepo)
+        .values({
+          ...input,
+          workspaceId: member.workspaceId,
+          connectedBy: member.userId,
+          fullName: visible.fullName,
+          defaultBranch: visible.defaultBranch,
+        })
+        .onConflictDoNothing()
+        .returning();
+      const id = repo?.id ?? visible.id;
+      if (!id) throw new SkillError(409, "Repository already connected.");
+      return id;
+    });
+    const result = await syncRepo(db, client, id, member.workspaceId);
+    const [row] = await db
+      .select()
+      .from(githubRepo)
+      .where(eq(githubRepo.id, id));
+    if (!row) throw new SkillError(404, "Repository not found.");
+    const [total] = await db
+      .select({ n: count() })
+      .from(skill)
+      .where(eq(skill.repoId, id));
+    return c.json({
+      ...visible,
+      id,
+      connected: true,
+      syncedAt: row.syncedAt,
+      problems: row.problems,
+      skillCount: total.n,
+      ...result,
+    });
+  });
+  app.post("/api/github/repos/:id/sync", async (c) => {
+    const member = await db.transaction((tx) =>
+      memberContext(tx, c.get("userId"), true),
+    );
+    return c.json(
+      await syncRepo(db, client, c.req.param("id"), member.workspaceId),
+    );
+  });
+  app.delete("/api/github/repos/:id", async (c) => {
+    await db.transaction(async (tx) => {
+      const member = await memberContext(tx, c.get("userId"), true);
+      const [repo] = await tx
+        .select()
+        .from(githubRepo)
+        .where(
+          and(
+            eq(githubRepo.id, c.req.param("id")),
+            eq(githubRepo.workspaceId, member.workspaceId),
+          ),
+        );
+      if (!repo) throw new SkillError(404, "Repository not found.");
+      await disconnectRepo(tx, repo.id);
+    });
+    return c.body(null, 204);
+  });
   async function directory(tx: Db, id: string) {
     const people = await tx
       .select({
@@ -701,7 +973,7 @@ export function createApp(
     });
     return c.json(result, 201);
   });
-  for (const path of ["/api/skills/*", "/api/stacks/*"])
+  for (const path of ["/api/skills/*", "/api/stacks/*", "/api/imports/*"])
     app.use(path, async (c, next) => {
       const userId = c.get("userId");
       const row = await currentWorkspace(userId);
@@ -709,6 +981,141 @@ export function createApp(
       c.set("access", { workspaceId: row.id, userId });
       await next();
     });
+  app.use("/api/imports/github*", async (c, next) => {
+    const now = Date.now(),
+      key = "github-import:" + c.get("userId");
+    const expired = sql`${rateLimit.lastRequest} <= ${now - 60000}`;
+    const [row] = await db
+      .insert(rateLimit)
+      .values({ key, count: 1, lastRequest: now })
+      .onConflictDoUpdate({
+        target: rateLimit.key,
+        set: {
+          count: sql`case when ${expired} then 1 else ${rateLimit.count}+1 end`,
+          lastRequest: sql`case when ${expired} then ${now} else ${rateLimit.lastRequest} end`,
+        },
+      })
+      .returning();
+    if (row.count > 10)
+      return c.json({ message: "Try again in a minute." }, 429);
+    await next();
+  });
+  for (const preview of [true, false])
+    app.post("/api/imports/github" + (preview ? "/preview" : ""), async (c) => {
+      const { url, names } = await body(
+        c,
+        z.object({
+          url: z.string(),
+          names: preview ? z.array(z.string()).optional() : z.array(z.string()),
+        }),
+      );
+      const archive = await publicArchive(url, fetcher),
+        a = c.get("access");
+      return db.transaction(async (tx) => {
+        await lockWorkspace(tx, a.workspaceId);
+        await access(tx, a);
+        const taken = new Set(
+          (
+            await tx
+              .select({ name: skill.name })
+              .from(skill)
+              .where(eq(skill.workspaceId, a.workspaceId))
+          ).map((s) => s.name),
+        );
+        const imported: string[] = [],
+          skipped: string[] = [],
+          skills = [];
+        for (const item of archive.skills) {
+          const { name, folder, description } = item;
+          const reason =
+            item.reason ??
+            (taken.has(name)
+              ? "A skill with this name already exists"
+              : undefined);
+          skills.push({
+            name,
+            folder,
+            description,
+            reason,
+            skipped: item.skipped,
+          });
+          if (!reason) taken.add(name);
+          if (preview || !names?.includes(name)) continue;
+          if (reason) {
+            skipped.push(name + ": " + reason);
+            continue;
+          }
+          await saveSkill(tx, a, name, {
+            kind: "files",
+            files: item.files,
+            message: "Import from " + archive.repo,
+          });
+          await tx
+            .update(skill)
+            .set({ originUrl: item.url, originSha: archive.sha })
+            .where(
+              and(eq(skill.workspaceId, a.workspaceId), eq(skill.name, name)),
+            );
+          imported.push(name);
+          skipped.push(...item.skipped);
+        }
+        for (const name of names ?? [])
+          if (!skills.some((s) => s.name === name))
+            skipped.push(name + ": Skill not found.");
+        return c.json(
+          preview
+            ? { repo: archive.repo, sha: archive.sha, skills }
+            : { imported, skipped },
+        );
+      });
+    });
+  app.post("/api/skills/:name/update-from-origin", async (c) => {
+    const name = c.req.param("name"),
+      a = c.get("access");
+    const live = await readSkill(db, a, name);
+    requireEdit(live.access);
+    if (!live.origin)
+      throw new SkillError(400, "This skill has no import source.");
+    const archive = await publicArchive(live.origin.url, fetcher);
+    const item = archive.skills.find((s) => s.folder === archive.folder);
+    if (!item || item.reason)
+      throw new SkillError(
+        400,
+        item?.reason ?? "The source folder has no SKILL.md.",
+      );
+    return db.transaction(async (tx) => {
+      await lockWorkspace(tx, a.workspaceId);
+      const [current] = await tx
+        .select()
+        .from(skill)
+        .where(and(eq(skill.workspaceId, a.workspaceId), eq(skill.name, name)));
+      if (current?.originUrl !== live.origin?.url)
+        throw new SkillError(409, "The source changed.");
+      let unchanged = false;
+      await saveSkill(
+        tx,
+        a,
+        name,
+        {
+          kind: "files",
+          base: live.version,
+          files: item.files,
+          message: "Update from " + archive.repo,
+        },
+        null,
+        () => {
+          unchanged = true;
+        },
+      );
+      await tx
+        .update(skill)
+        .set({ originSha: archive.sha })
+        .where(eq(skill.id, current.id));
+      return c.json({
+        message: unchanged ? "Already up to date." : "Updated from GitHub.",
+      });
+    });
+  });
   app.get("/api/skills", async (c) =>
     c.json(
       await listSkills(
@@ -743,6 +1150,7 @@ export function createApp(
               files: z.array(api.file),
               message: api.agentSave.shape.message,
               base: z.number().int().positive().optional(),
+              createOnly: z.boolean().optional(),
             }),
           )),
         }),
@@ -878,6 +1286,7 @@ export function createApp(
     await db.transaction(async (tx) => {
       await lockWorkspace(tx, a.workspaceId);
       const p = await skillPermission(tx, a, c.req.param("name"));
+      await requireLocal(tx, p.id);
       if (!p.canDelete)
         throw new SkillError(
           403,

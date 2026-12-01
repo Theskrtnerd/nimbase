@@ -1,12 +1,12 @@
 import { inviteMessage } from "../server/email.js";
 import { agentName } from "../server/mcp/routes.js";
-import { gzipSync } from "node:zlib";
+import { gzipTar } from "./tar.js";
 import { unzipSync, strFromU8 } from "fflate";
 import { betterAuth } from "better-auth";
 import { randomBytes, createHash } from "node:crypto";
 import { env, envSchema } from "../server/env.js";
 import { devAuthEnabled } from "../server/dev-sign-in.js";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { vi, expect, test } from "vitest";
 import { createApp } from "../server/app.js";
 import { createAuth } from "../server/auth.js";
@@ -22,6 +22,9 @@ import {
   oauthRefreshToken,
   blob,
   skillVersion,
+  githubRepo,
+  githubInstallation,
+  skill,
 } from "../server/db/schema.js";
 import { saveSkill, readSkill } from "../server/skills.js";
 import * as api from "../shared/skills.js";
@@ -34,6 +37,7 @@ test("checks database health and anonymous session access", async () => {
   expect(await (await app.request("/api/session")).json()).toEqual({
     user: null,
     workspace: null,
+    githubEnabled: false,
     emailLink: "log",
     legal: null,
     devSignIn: false,
@@ -73,6 +77,7 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
   const mine = api.workspace.parse(await result.json());
   expect(await (await callum.request("session")).json()).toEqual({
     workspace: mine,
+    githubEnabled: false,
     emailLink: "log",
     legal: null,
     devSignIn: false,
@@ -547,28 +552,10 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   const command = (await call("upload_link")).content[0].text;
   const url = command.match(/'(https?:[^']+)'/)[1];
   const post = (entries: [string, string, string?][], target = url) => {
-    const blocks = entries.flatMap(([path, content, type]) => {
-      const header = Buffer.alloc(512);
-      header.write(path);
-      const data = Buffer.from(content);
-      header.write(data.length.toString(8).padStart(11, "0"), 124);
-      header.fill(32, 148, 156);
-      header.write(type ?? "0", 156);
-      header.write(
-        header
-          .reduce((a, b) => a + b, 0)
-          .toString(8)
-          .padStart(6, "0") + "\0",
-        148,
-      );
-      return [header, data, Buffer.alloc((512 - (data.length % 512)) % 512)];
-    });
     return app.request(target, {
       method: "POST",
       headers: { "x-message": "Add the notes" },
-      body: new Uint8Array(
-        gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)])),
-      ),
+      body: gzipTar(entries),
     });
   };
   const doc = "---\nname: folder\ndescription: Folder notes\n---\nRead notes.";
@@ -616,7 +603,7 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   for (const [archive, message] of [
     [[], "SKILL.md"],
     [[["SKILL.md", "x".repeat(1024 * 1024 + 1)]], "each file"],
-    [Array.from({ length: 51 }, (_, i) => [String(i), ""]), "50 files"],
+    [Array.from({ length: 201 }, (_, i) => [String(i), ""]), "200 files"],
     [[["SKILL.md", "---\n" + "é".repeat(4097) + "\n---\n"]], "8 KB"],
     [[["SKILL.md", doc.replace("name: folder", "name: BAD")]], "lowercase"],
   ] as [typeof entries, string][]) {
@@ -635,6 +622,41 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     expect((await post(entries)).status).toBe(404);
   } finally {
     clock.mockRestore();
+  }
+  const { workspace: ws } = await (await owner.request("session")).json();
+  await db.client.insert(githubInstallation).values({
+    id: "77",
+    workspaceId: ws.id,
+    account: "brackenmoor",
+    connectedBy: owner.userId,
+  });
+  const [repo] = await db.client
+    .insert(githubRepo)
+    .values({
+      workspaceId: ws.id,
+      installationId: "77",
+      repoId: "88",
+      fullName: "brackenmoor/skills",
+      defaultBranch: "main",
+      connectedBy: owner.userId,
+    })
+    .returning();
+  await db.client
+    .update(skill)
+    .set({ repoId: repo.id, folder: "folder" })
+    .where(and(eq(skill.workspaceId, ws.id), eq(skill.name, "folder")));
+  const refusal =
+    "This skill lives in GitHub. Change it in brackenmoor/skills.";
+  const blocked = await post(entries);
+  expect(blocked.status).toBe(409);
+  expect(await blocked.text()).toBe(refusal);
+  for (const result of [
+    await call("save_skill", { ...input, name: "folder" }),
+    await call("restore_skill", { name: "folder", version: 1 }),
+  ]) {
+    expect(result.isError).toBe(true);
+    expect(result._meta.status).toBe(409);
+    expect(result.content[0].text).toContain(refusal);
   }
   const second = await connection(send, other.cookie);
   await rpc("tools/list", {}, second.token);

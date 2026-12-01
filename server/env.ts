@@ -25,11 +25,28 @@ export const envSchema = z
             (value) => value || undefined,
             secret.default("nimbase-local-development-secret-only"),
           ),
+    GITHUB_APP_ID: optional,
+    GITHUB_APP_SLUG: optional,
+    GITHUB_APP_CLIENT_ID: optional,
+    GITHUB_APP_CLIENT_SECRET: optional,
+    GITHUB_APP_PRIVATE_KEY: optional,
+    GITHUB_WEBHOOK_SECRET: optional,
     AUTH_GITHUB_CLIENT_ID: z.string().optional(),
     AUTH_GITHUB_CLIENT_SECRET: z.string().optional(),
     AUTH_GOOGLE_CLIENT_ID: z.string().optional(),
     AUTH_GOOGLE_CLIENT_SECRET: z.string().optional(),
   })
+  .refine((value) => {
+    const settings = [
+      value.GITHUB_APP_ID,
+      value.GITHUB_APP_SLUG,
+      value.GITHUB_APP_CLIENT_ID,
+      value.GITHUB_APP_CLIENT_SECRET,
+      value.GITHUB_APP_PRIVATE_KEY,
+      value.GITHUB_WEBHOOK_SECRET,
+    ];
+    return settings.every(Boolean) || settings.every((value) => !value);
+  }, "Set all GitHub App settings together.")
   .refine(
     (value) => Boolean(value.RESEND_API_KEY) === Boolean(value.EMAIL_FROM),
     "Set RESEND_API_KEY and EMAIL_FROM together.",

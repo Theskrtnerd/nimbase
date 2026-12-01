@@ -682,6 +682,8 @@ test.each([
     ),
   });
   await user.click(await button(dialog));
+  if (dialog === "New skill")
+    await user.click(screen.getByRole("menuitem", { name: "Write a skill" }));
   const input = screen.getByLabelText(field);
   expect(input.getAttribute("aria-required")).toBe("true");
   await user.click(await button(editing ? "Save" : "Create"));
@@ -770,4 +772,31 @@ test("reports invalid links and preserves the address on delivery failure", asyn
     "Could not send a sign-in link. Try again.",
   );
   expect(field.value).toBe(person.email);
+});
+
+test("admin can start connecting GitHub from settings", async () => {
+  open("/settings", {
+    session: { ...session, githubEnabled: true },
+    "github/repos": [],
+  });
+  expect(
+    (await screen.findByRole("link", { name: "Connect GitHub" })).getAttribute(
+      "href",
+    ),
+  ).toBe("/api/github/install");
+});
+test("a repository skill links to its source and hides local editing", async () => {
+  const source = {
+    fullName: "vale/skills",
+    folder: "notes",
+    url: "https://github.com/vale/skills/tree/main/notes",
+  };
+  open("/skills/review", { "skills/review": { ...detail, source } });
+  expect(
+    (
+      await screen.findByRole("link", { name: /From vale\/skills/ })
+    ).getAttribute("href"),
+  ).toBe(source.url);
+  expect(screen.getByRole("link", { name: "Edit on GitHub" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
 });

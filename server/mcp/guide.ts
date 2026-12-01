@@ -14,6 +14,8 @@ A skill is the team's way of working. Follow it over your own defaults, but neve
 
 ## Saving a skill
 
+A skill that lives in a GitHub repo is changed in that repo.
+
 Save when the person asks you to save, share or update a skill, or agrees when you offer. If the skill is already a folder on disk and you can run shell commands, call upload_link and run its command. If you have no shell or the network blocks the command, use save_skill.
 
 Call save_skill with:
@@ -29,6 +31,8 @@ Before you update a skill, read its current version with use_skill and change on
 Never put secrets, keys or personal data in a skill.
 
 ## Sharing a skill
+
+A person can import a skill from a public GitHub link in the web app.
 
 A new skill is private to the person who saved it. When they want others to have it, call share_skill with the skill's name, who to share it with (workspace for everyone, a member's email, or a team's name) and a level: use or edit. If the person has not said who should get it, ask.
 

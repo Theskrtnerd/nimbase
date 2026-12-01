@@ -7,12 +7,22 @@ Where the product and the infrastructure stand.
 - Nimbase is a registry for a team's agent skills.
 - The skill is the unit. A stack is an ordered list of skills.
 - Skills only. No commands, hooks or subagents.
-- The cloud registry is the source of truth.
+- Each skill lives in Nimbase or in a connected GitHub repo.
 - It works with coding agents and AI chat apps: Claude Code, Claude, ChatGPT, Codex, Cursor and any other MCP client.
 - A web app to browse, create, edit, share and see history.
 - No desktop app.
 - The server makes no model calls. All AI work runs on the user's own agent.
 - Sign-in with GitHub, Google or a link sent by email. One email is one account across all three.
+
+## GitHub
+
+- Members can import private, editable skills from public GitHub folders or zip files.
+- Public GitHub imports record the source folder and commit and update only when an editor asks.
+- Workspace admins connect repositories through a GitHub App installation.
+- Skills from the default branch are shared with the workspace and edited in GitHub.
+- A push imports changed folders as versions and removes folders that disappeared.
+- A failed or partial scan changes nothing. A broken `SKILL.md` skips that folder.
+- Disconnecting keeps the imported skills and makes them editable in Nimbase.
 
 ## Onboarding
 
@@ -51,10 +61,10 @@ Where the product and the infrastructure stand.
 
 ## Sharing
 
-- A new skill is private to the person who made it.
+- A new Nimbase skill is private to the person who made it.
 - Share a skill or a stack with a person, a team or the whole workspace.
 - Two levels: can use and can edit.
-- Admins can see and edit every skill and stack in their workspace.
+- Admins can see every skill and stack and edit those that live in Nimbase.
 - Sharing a stack shares its skills.
 - A stack passes a skill on only while the person who made the stack can edit that skill.
 - No install step. Once a skill is shared with you, your connected agents can use it.
@@ -65,10 +75,10 @@ Where the product and the infrastructure stand.
 
 - Every save makes a numbered version. The newest is live.
 - An agent's edit goes live at once. There is no approval step.
-- Each version records its author: a person or their agent.
-- Each version carries a one-line message, written by the agent on save.
+- Each version records its author: a person, their agent or the Git commit author.
+- Each version carries a one-line save or commit message.
 - Undo and restore bring an earlier version back as a new version.
-- A version holds at most 50 files, 1 MB per file and 4 MB in total.
+- A version holds at most 200 files, 1 MB per file and 4 MB in total.
 
 ## Infrastructure
 

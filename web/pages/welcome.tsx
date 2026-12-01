@@ -1,3 +1,4 @@
+import { ImportSkill } from "../components/import-skill";
 import { useContext, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { agents, skillList } from "../../shared/skills";
@@ -48,6 +49,9 @@ function Agent({ next }: { next: (connected: boolean) => void }) {
   );
 }
 function Skills({ next }: { next: () => void }) {
+  const account = useContext(Account);
+  const [importing, setImporting] = useState(false),
+    [message, saved] = useState("");
   const { data } = useResource(
     "skills?created=me",
     skillList,
@@ -56,6 +60,17 @@ function Skills({ next }: { next: () => void }) {
   return (
     <>
       <div className="grid gap-2">
+        <Button onClick={() => setImporting(true)}>Import from GitHub</Button>
+        {importing && (
+          <ImportSkill saved={saved} close={() => setImporting(false)} />
+        )}{" "}
+        {message && <p role="status">{message}</p>}
+        {account?.session.githubEnabled &&
+          account.session.workspace?.role === "admin" && (
+            <Button asChild>
+              <a href="/settings">Connect a repo</a>
+            </Button>
+          )}
         <span>Ask your agent</span>
         <CommandBlock
           wrap

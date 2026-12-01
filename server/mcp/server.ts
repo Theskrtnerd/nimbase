@@ -70,6 +70,7 @@ export async function handleMcp(
     } catch (e) {
       return {
         isError: true,
+        ...(e instanceof SkillError ? { _meta: { status: e.status } } : {}),
         content: [
           {
             type: "text" as const,

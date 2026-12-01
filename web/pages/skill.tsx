@@ -38,6 +38,7 @@ function Detail({ name }: { name: string }) {
   );
   const [sharing, share] = useState(false);
   const [deleting, confirm] = useState(false);
+  const [message, setMessage] = useState("");
   const action = useAction();
   const history = useMatch("/skills/:name/history");
   const navigate = useNavigate();
@@ -61,6 +62,26 @@ function Detail({ name }: { name: string }) {
               <div className="flex-1">
                 <h1 className="text-title font-mono font-semibold">{name}</h1>
                 <p>{data.description}</p>
+                {data.source && (
+                  <a
+                    className="text-caption text-ink-faint"
+                    href={data.source.url}
+                  >
+                    From {data.source.fullName}
+                  </a>
+                )}
+                {data.origin && (
+                  <a
+                    className="text-caption text-ink-faint"
+                    href={data.origin.url}
+                  >
+                    Imported from {data.origin.repo} at {data.origin.sha}
+                  </a>
+                )}
+                {message && <p role="status">{message}</p>}
+                {!deleting && action.error && (
+                  <p role="alert">{action.error}</p>
+                )}
                 <p className="text-label text-ink-faint">
                   v{data.version} ·{" "}
                   {data.authorAgent
@@ -69,8 +90,14 @@ function Detail({ name }: { name: string }) {
                   · {ago(data.createdAt)}
                 </p>
               </div>
-              {(access.data?.level ?? data.access) === "edit" && (
-                <Button onClick={() => setEditing(true)}>Edit</Button>
+              {data.source ? (
+                <Button asChild>
+                  <a href={data.source.url}>Edit on GitHub</a>
+                </Button>
+              ) : (
+                (access.data?.level ?? data.access) === "edit" && (
+                  <Button onClick={() => setEditing(true)}>Edit</Button>
+                )
               )}
               {access.data?.canChangeAccess && (
                 <Button variant="primary" onClick={() => share(true)}>
@@ -84,12 +111,30 @@ function Detail({ name }: { name: string }) {
                   </IconButton>
                 </MenuTrigger>
                 <MenuContent align="end">
+                  {data.origin && data.access === "edit" && (
+                    <MenuItem
+                      disabled={action.busy}
+                      onSelect={() =>
+                        action.run(async () => {
+                          const result = await request(
+                            "skills/" + name + "/update-from-origin",
+                            z.object({ message: z.string() }),
+                            "POST",
+                          );
+                          setMessage(result.message);
+                          setData(await request("skills/" + name, skillDetail));
+                        })
+                      }
+                    >
+                      Update from GitHub
+                    </MenuItem>
+                  )}
                   <MenuItem asChild>
                     <a download href={"/api/skills/" + name + "/download"}>
                       Download
                     </a>
                   </MenuItem>
-                  {access.data?.canDelete && (
+                  {!data.source && access.data?.canDelete && (
                     <MenuItem danger onSelect={() => confirm(true)}>
                       Delete skill
                     </MenuItem>
@@ -112,7 +157,10 @@ function Detail({ name }: { name: string }) {
               <TabsPanel value="History" className="py-5">
                 <History
                   name={name}
-                  edit={(access.data?.level ?? data.access) === "edit"}
+                  edit={
+                    !data.source &&
+                    (access.data?.level ?? data.access) === "edit"
+                  }
                   restored={setData}
                 />
               </TabsPanel>
@@ -239,13 +287,14 @@ function Files({
             key={f.path}
             variant="bare"
             className={
-              "justify-start font-mono " +
+              "min-w-0 justify-start font-mono " +
               (path === f.path ? "bg-accent-tint" : "")
             }
             aria-pressed={path === f.path}
+            title={f.path}
             onClick={() => setPath(f.path)}
           >
-            {f.path}
+            <span className="min-w-0 truncate">{f.path}</span>
           </Button>
         ))}
       </nav>

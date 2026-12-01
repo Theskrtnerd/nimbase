@@ -5,6 +5,7 @@ import { parse, stringify } from "yaml";
 import { z } from "zod";
 import * as api from "../shared/skills.js";
 import {
+  githubRepo,
   membership,
   workspace,
   skillGrant,
@@ -45,6 +46,13 @@ export async function access(
       ),
     );
   if (!member) throw new SkillError(403, "Join a workspace first.");
+  return permissionPolicy(a, resource, member.role === "admin");
+}
+function permissionPolicy(
+  a: Access,
+  resource: typeof skill | typeof stack,
+  admin: boolean,
+) {
   const owner = sql<boolean>`${resource.createdBy} = ${a.userId}`;
   const matching = (
     g: typeof skillGrant | typeof stackGrant,
@@ -59,7 +67,7 @@ export async function access(
       : sql`select ${skillGrant.level} from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant)}
     union all select ${stackGrant.level} from ${stackGrant} join ${stackSkill} on ${stackSkill.stackId}=${stackGrant.stackId} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${creatorCanEdit} and ${matching(stackGrant)}`;
   const matches = sql`from (${grants}) as matched(level)`;
-  const canDelete = sql<boolean>`(${owner} or ${member.role === "admin"})`;
+  const canDelete = sql<boolean>`(${owner} or ${admin})`;
   const level = sql<
     "edit" | "use"
   >`case when ${canDelete} or exists(select 1 ${matches} where matched.level='edit') then 'edit' else 'use' end`;
@@ -109,6 +117,18 @@ export async function skillPermission(
     );
   return { ...row, canChangeAccess: row.level === "edit" };
 }
+export async function requireLocal(db: Db, skillId: string) {
+  const [repo] = await db
+    .select({ name: githubRepo.fullName })
+    .from(skill)
+    .innerJoin(githubRepo, eq(skill.repoId, githubRepo.id))
+    .where(eq(skill.id, skillId));
+  if (repo)
+    throw new SkillError(
+      409,
+      "This skill lives in GitHub. Change it in " + repo.name + ".",
+    );
+}
 export function requireEdit(level: "edit" | "use") {
   if (level !== "edit")
     throw new SkillError(403, "You can use this skill but not edit it.");
@@ -125,8 +145,8 @@ function document(
   };
 }
 const header = /^---\r?\n([\s\S]*?)^---\r?$(?:\n|$)/m;
-function validate(name: string, files: File[]) {
-  if (files.length > 50) throw new SkillError(400, "Use at most 50 files.");
+export function validate(name: string, files: File[]) {
+  if (files.length > 200) throw new SkillError(400, "Use at most 200 files.");
   let total = 0;
   const paths = new Set<string>();
   for (const { path, content } of files) {
@@ -181,13 +201,41 @@ export function skillMetadata(files: File[]) {
     throw new SkillError(400, fields.error.issues[0].message);
   return fields.data;
 }
+function sourceFields<
+  T extends {
+    repoName: string | null;
+    branch: string | null;
+    folder: string | null;
+  },
+>(row: T) {
+  const { repoName, branch, folder, ...fields } = row;
+  return repoName && branch && folder !== null
+    ? {
+        ...fields,
+        source: {
+          fullName: repoName,
+          folder,
+          url:
+            "https://github.com/" +
+            repoName +
+            "/tree/" +
+            [branch, ...folder.split("/")].map(encodeURIComponent).join("/"),
+        },
+      }
+    : fields;
+}
 const columns = {
+  originUrl: skill.originUrl,
+  originSha: skill.originSha,
+  repoName: githubRepo.fullName,
+  branch: githubRepo.defaultBranch,
+  folder: skill.folder,
   name: skill.name,
   description: skill.description,
   version: version.number,
   message: version.message,
   createdAt: version.createdAt,
-  authorName: user.name,
+  authorName: sql<string>`coalesce(${version.commitAuthor},${user.name})`,
   authorAgent: version.authorAgent,
   id: version.id,
 };
@@ -195,6 +243,7 @@ function latest(db: Db, p: Policy) {
   return db
     .selectDistinctOn([skill.name], { ...columns, ...p.fields })
     .from(skill)
+    .leftJoin(githubRepo, eq(skill.repoId, githubRepo.id))
     .innerJoin(version, eq(skill.id, version.skillId))
     .innerJoin(user, eq(user.id, version.authorUserId));
 }
@@ -203,12 +252,26 @@ async function detail(db: Db, p: Policy, name: string) {
     .where(and(p.scope, eq(skill.name, name)))
     .orderBy(skill.name, desc(version.number));
   if (!row) throw new SkillError(404, "Skill not found.");
-  const { id, createdAt, ...rest } = row;
+  const { id, createdAt, originUrl, originSha, ...rest } = sourceFields(row);
+  const origin =
+    originUrl && originSha
+      ? {
+          url: originUrl,
+          repo: new URL(originUrl).pathname.split("/").slice(1, 3).join("/"),
+          sha: originSha.slice(0, 7),
+        }
+      : undefined;
   const files = await versionFiles(db, id);
   const instructions = files
     .find((f) => f.path === "SKILL.md")!
     .content.replace(header, "");
-  return { ...rest, instructions, createdAt: createdAt.toISOString(), files };
+  return {
+    ...rest,
+    origin,
+    instructions,
+    createdAt: createdAt.toISOString(),
+    files,
+  };
 }
 async function versionFiles(db: Db, id: string) {
   return db
@@ -254,7 +317,10 @@ export async function skillSummaries(
     )
     .orderBy(skill.name, desc(version.number));
   return rows.map((row) =>
-    api.summary.parse({ ...row, createdAt: row.createdAt.toISOString() }),
+    api.summary.parse({
+      ...sourceFields(row),
+      createdAt: row.createdAt.toISOString(),
+    }),
   );
 }
 type Save =
@@ -262,7 +328,13 @@ type Save =
   | { kind: "agent"; input: z.infer<typeof api.agentSave> }
   | { kind: "create"; input: z.infer<typeof api.createSkill> }
   | { kind: "update"; input: z.infer<typeof api.updateSkill> }
-  | { kind: "files"; files: File[]; message: string; base?: number };
+  | {
+      kind: "files";
+      files: File[];
+      message: string;
+      base?: number;
+      createOnly?: boolean;
+    };
 export async function saveSkill(
   db: Db,
   a: Access,
@@ -270,10 +342,20 @@ export async function saveSkill(
   change: Save,
   authorAgent: string | null = null,
   onUnchanged?: () => void,
+  origin?: {
+    repoId: string;
+    folder: string;
+    treeSha: string;
+    commitSha: string;
+    commitUrl: string;
+    commitAuthor: string;
+  },
 ) {
   return db.transaction(async (tx) => {
     await lockWorkspace(tx, a.workspaceId);
-    const policy = await access(tx, a);
+    const policy = origin
+      ? permissionPolicy(a, skill, false)
+      : await access(tx, a);
     let files: File[] = [];
     let skillId: string | undefined;
     let number = 1;
@@ -297,12 +379,28 @@ export async function saveSkill(
       const fields = validate(name, files);
       const [created] = await tx
         .insert(skill)
-        .values({ ...fields, createdBy: a.userId, workspaceId: a.workspaceId })
+        .values({
+          ...fields,
+          repoId: origin?.repoId,
+          folder: origin?.folder,
+          treeSha: origin?.treeSha,
+          createdBy: a.userId,
+          workspaceId: a.workspaceId,
+        })
         .onConflictDoNothing()
         .returning();
       skillId = created?.id;
+      if (skillId && origin)
+        await tx.insert(skillGrant).values({
+          skillId,
+          kind: "workspace",
+          subjectId: a.workspaceId,
+          level: "use",
+        });
     }
     if (!skillId) {
+      if (change.kind === "files" && change.createOnly)
+        throw new SkillError(409, "A skill with this name already exists.");
       const [existing] = await tx
         .select()
         .from(skill)
@@ -311,6 +409,14 @@ export async function saveSkill(
       if (!existing && change.kind === "files" && change.base !== undefined)
         throw new SkillError(409, "The team's copy changed.");
       if (!existing) throw new SkillError(404, "Skill not found.");
+      if (!origin) await requireLocal(tx, existing.id);
+      else if (existing.repoId !== origin.repoId)
+        throw new SkillError(409, "A skill with this name already exists.");
+      else
+        await tx
+          .update(skill)
+          .set({ folder: origin.folder, treeSha: origin.treeSha })
+          .where(eq(skill.id, existing.id));
       skillId = existing.id;
       const live = await detail(tx, policy, name);
       if (change.kind === "create")
@@ -363,7 +469,16 @@ export async function saveSkill(
     }
     const [saved] = await tx
       .insert(version)
-      .values({ skillId, number, message, authorUserId: a.userId, authorAgent })
+      .values({
+        skillId,
+        number,
+        message,
+        authorUserId: a.userId,
+        commitAuthor: origin?.commitAuthor,
+        commitSha: origin?.commitSha,
+        commitUrl: origin?.commitUrl,
+        authorAgent,
+      })
       .returning();
     const blobs = files.map(({ content }) => ({
       hash: createHash("sha256").update(content).digest("hex"),
@@ -386,9 +501,11 @@ export async function saveSkill(
 }
 
 const historyFields = {
+  commitAuthor: version.commitAuthor,
+  commitUrl: version.commitUrl,
   number: version.number,
   message: version.message,
-  authorName: user.name,
+  authorName: sql<string>`coalesce(${version.commitAuthor},${user.name})`,
   authorAgent: version.authorAgent,
   createdAt: version.createdAt,
 };

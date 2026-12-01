@@ -26,6 +26,9 @@ export const listQuery = z.object({
   shared: z.literal("me").optional(),
 });
 export const summary = z.object({
+  source: z
+    .object({ fullName: z.string(), folder: z.string(), url: z.url() })
+    .optional(),
   access: z.enum(["use", "edit"]).optional(),
   createdByMe: z.boolean().optional(),
   sharedWith: z
@@ -45,6 +48,9 @@ export const summary = z.object({
 });
 export const skillList = z.array(summary);
 export const skillDetail = summary.extend({
+  origin: z
+    .object({ url: z.url(), repo: z.string(), sha: z.string() })
+    .optional(),
   instructions: z.string(),
   message: z.string(),
   files: z.array(file),
@@ -67,6 +73,7 @@ export const people = z.array(
   }),
 );
 export const session = z.object({
+  githubEnabled: z.boolean().optional(),
   legal: z.object({ terms: z.url(), privacy: z.url() }).nullable(),
   user: z
     .object({ id: z.string(), name: z.string(), email: z.email() })

@@ -1,3 +1,12 @@
+import { Input } from "../components/ui/input";
+import { ImportSkill, uploadSkill } from "../components/import-skill";
+import {
+  Menu,
+  MenuTrigger,
+  MenuItem,
+  MenuContent,
+} from "../components/ui/menu";
+import { useRef } from "react";
 import type { z } from "zod";
 import { PageHeader } from "../components/page-header";
 import { useState } from "react";
@@ -36,20 +45,42 @@ export function AllSkills({
   shared?: boolean;
   mine?: boolean;
 }) {
+  const [importing, setImporting] = useState(false),
+    [revision, refresh] = useState(0),
+    [message, setMessage] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
+  function saved(text: string) {
+    setMessage(text);
+    refresh((v) => v + 1);
+  }
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const { data, error } = useResource(
     shared ? "skills?shared=me" : mine ? "skills?created=me" : "skills",
     skillList,
+    revision,
   );
   return (
     <>
       <PageHeader
         actions={
           !shared && (
-            <Button variant="primary" onClick={() => setEditing(true)}>
-              New skill
-            </Button>
+            <Menu>
+              <MenuTrigger asChild>
+                <Button variant="primary">New skill</Button>
+              </MenuTrigger>
+              <MenuContent>
+                <MenuItem onSelect={() => setEditing(true)}>
+                  Write a skill
+                </MenuItem>
+                <MenuItem onSelect={() => setImporting(true)}>
+                  Import from GitHub
+                </MenuItem>
+                <MenuItem onSelect={() => picker.current?.click()}>
+                  Upload a file
+                </MenuItem>
+              </MenuContent>
+            </Menu>
           )
         }
       >
@@ -124,6 +155,27 @@ export function AllSkills({
             </Card>
           ))}
       </div>
+      <Input
+        hidden
+        ref={picker}
+        type="file"
+        aria-label="Upload a file"
+        accept=".zip,.skill"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file)
+            try {
+              saved(await uploadSkill(file));
+            } catch (error) {
+              setMessage((error as Error).message);
+            }
+        }}
+      />
+      {importing && (
+        <ImportSkill close={() => setImporting(false)} saved={saved} />
+      )}{" "}
+      {message && <p role="status">{message}</p>}
       {editing && (
         <SkillEditor
           close={() => setEditing(false)}

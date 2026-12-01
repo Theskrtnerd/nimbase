@@ -70,9 +70,19 @@ function paxPath(data: Buffer) {
   }
   return path;
 }
-function unpack(tar: Buffer) {
-  const files: { path: string; content: string }[] = [];
-  const skipped: string[] = [];
+export function ignoredSkillFile(path: string) {
+  const parts = path.split("/");
+  const basename = parts.at(-1)!;
+  return (
+    basename.startsWith("._") ||
+    basename === ".DS_Store" ||
+    parts.includes(".git")
+  );
+}
+export function isSkillText(data: Buffer) {
+  return isUtf8(data) && !data.includes(0);
+}
+export function* tarEntries(tar: Buffer, onGlobal?: (data: Buffer) => void) {
   let nextPath: string | undefined, globalPath: string | undefined;
   for (let i = 0; i < tar.length;) {
     const h = tar.subarray(i, i + 512);
@@ -91,6 +101,7 @@ function unpack(tar: Buffer) {
     if (i > tar.length) invalid();
     const type = String.fromCharCode(h[156]);
     if (type === "g") {
+      onGlobal?.(data);
       globalPath = paxPath(data) ?? globalPath;
       continue;
     }
@@ -113,20 +124,23 @@ function unpack(tar: Buffer) {
     ).replace(/^(?:\.\/)+/, "");
     nextPath = undefined;
     if (type !== "0" && type !== "\0") continue;
-    const basename = path.split("/").at(-1)!;
-    if (
-      basename.startsWith("._") ||
-      basename === ".DS_Store" ||
-      path.split("/").includes(".git")
-    )
-      continue;
-    if (!isUtf8(data) || data.includes(0)) {
+    yield { path, data };
+  }
+}
+function unpack(tar: Buffer) {
+  const files: { path: string; content: string }[] = [];
+  const skipped: string[] = [];
+  for (const { path, data } of tarEntries(tar)) {
+    const size = data.length;
+    if (ignoredSkillFile(path)) continue;
+    if (!isSkillText(data)) {
       skipped.push(path.replace(/[\r\n]/g, " "));
       continue;
     }
     if (size > 1024 * 1024)
       throw new SkillError(400, "Keep each file within 1 MB.");
-    if (files.length >= 50) throw new SkillError(400, "Use at most 50 files.");
+    if (files.length >= 200)
+      throw new SkillError(400, "Use at most 200 files.");
     files.push({ path, content: data.toString() });
   }
   return { files, skipped };

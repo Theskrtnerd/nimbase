@@ -111,6 +111,31 @@ export const membership = pgTable(
     unique().on(t.userId),
   ],
 );
+export const githubInstallation = pgTable("github_installation", {
+  id: text().primaryKey(),
+  workspaceId: workspaceRef(),
+  account: text().notNull(),
+  connectedBy: userRef("connected_by"),
+  createdAt: created(),
+});
+export const githubRepo = pgTable(
+  "github_repo",
+  {
+    id: id(),
+    workspaceId: workspaceRef(),
+    installationId: text("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    repoId: text("repo_id").notNull(),
+    fullName: text("full_name").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    lastSha: text("last_sha"),
+    syncedAt: time("synced_at"),
+    problems: text(),
+    connectedBy: userRef("connected_by"),
+  },
+  (t) => [unique().on(t.workspaceId, t.repoId)],
+);
 export const skill = pgTable(
   "skill",
   {
@@ -118,6 +143,13 @@ export const skill = pgTable(
     workspaceId: workspaceRef(),
     name: text().notNull(),
     description: text().notNull(),
+    repoId: text("repo_id").references(() => githubRepo.id, {
+      onDelete: "set null",
+    }),
+    originUrl: text("origin_url"),
+    originSha: text("origin_sha"),
+    folder: text(),
+    treeSha: text("tree_sha"),
     link: text().unique(),
     createdBy: text("created_by")
       .notNull()
@@ -138,6 +170,9 @@ export const skillVersion = pgTable(
     authorUserId: text("author_user_id")
       .notNull()
       .references(() => user.id),
+    commitSha: text("commit_sha"),
+    commitUrl: text("commit_url"),
+    commitAuthor: text("commit_author"),
     authorAgent: text("author_agent"),
     createdAt: created(),
   },

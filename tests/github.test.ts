@@ -1,0 +1,508 @@
+import { gzipTar } from "./tar.js";
+import { generateKeyPairSync, verify, createHmac } from "node:crypto";
+import { expect, test } from "vitest";
+import { app, auth, db, person } from "./app.js";
+import { createApp } from "../server/app.js";
+import { env } from "../server/env.js";
+import { membership } from "../server/db/schema.js";
+
+test("GitHub endpoints are unavailable without an app", async () => {
+  for (const [path, method] of [
+    ["install", "GET"],
+    ["callback", "GET"],
+    ["repos", "GET"],
+    ["repos", "POST"],
+    ["repos/demo/sync", "POST"],
+    ["repos/demo", "DELETE"],
+    ["webhook", "POST"],
+  ]) {
+    expect((await app.request("/api/github/" + path, { method })).status).toBe(
+      404,
+    );
+  }
+});
+test("verifies installations, imports and reconciles skills through signed pushes", async () => {
+  const settings = { ...env };
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  Object.assign(env, {
+    GITHUB_APP_ID: "1",
+    GITHUB_APP_SLUG: "brackenmoor",
+    GITHUB_APP_CLIENT_ID: "client",
+    GITHUB_APP_CLIENT_SECRET: "private",
+    GITHUB_WEBHOOK_SECRET: "hook",
+    GITHUB_APP_PRIVATE_KEY: keys.privateKey
+      .export({ type: "pkcs8", format: "pem" })
+      .toString()
+      .replaceAll("\n", "\\n"),
+  });
+  try {
+    const owner = await person("Callum Fraser", "callum@brackenmoor.example");
+    const ws = await (
+      await owner.request("workspaces", "POST", { name: "Brackenmoor" })
+    ).json();
+    const member = await person(
+      "Hannah Lindqvist",
+      "hannah@brackenmoor.example",
+    );
+    await db.client
+      .insert(membership)
+      .values({ userId: member.userId, workspaceId: ws.id, role: "member" });
+    let visible = false,
+      truncated = false,
+      failed = false,
+      revision = 1;
+    let pauseCommit: (() => Promise<void>) | undefined;
+    let extra: { path: string; type: string; sha: string; size: number }[] = [];
+    const fetched: string[] = [];
+    let folders = ["", "notes", "notes/draft"];
+    const repo = {
+      id: 12,
+      full_name: "brackenmoor/skills",
+      default_branch: "main",
+      private: true,
+    };
+    const names: Record<string, string> = {
+      "": "guide",
+      notes: "notes",
+      "notes/draft": "draft",
+      clash: "local",
+      invalid: "invalid",
+    };
+    const server = createApp(db, auth, null, async (input, init) => {
+      const url = new URL(String(input)),
+        path = url.pathname;
+      if (path.endsWith("/oauth/access_token"))
+        return Response.json({ access_token: "user" });
+      if (path === "/user/installations")
+        return Response.json({
+          total_count: visible ? 1 : 0,
+          installations: visible
+            ? [{ id: 7, account: { login: "brackenmoor" } }]
+            : [],
+        });
+      if (path.endsWith("/access_tokens")) {
+        const jwt = new Headers(init?.headers).get("Authorization")!.slice(7);
+        const [header, claims, signature] = jwt.split(".");
+        expect(
+          verify(
+            "RSA-SHA256",
+            Buffer.from(header + "." + claims),
+            keys.publicKey,
+            Buffer.from(signature, "base64url"),
+          ),
+        ).toBe(true);
+        expect(
+          JSON.parse(Buffer.from(claims, "base64url").toString()).iss,
+        ).toBe("1");
+        return Response.json({ token: "installation" });
+      }
+      if (path === "/installation/repositories")
+        return Response.json({ total_count: 1, repositories: [repo] });
+      if (path === "/repos/" + repo.full_name) return Response.json(repo);
+      if (path.endsWith("/commits")) {
+        const response = Response.json([
+          {
+            sha: "head" + revision,
+            commit: {
+              tree: { sha: "tree" + revision },
+              message: "Update notes\nDetails",
+              author: { name: "Callum Fraser" },
+            },
+          },
+        ]);
+        if (url.searchParams.get("path") === "new" && pauseCommit) {
+          const pause = pauseCommit;
+          pauseCommit = undefined;
+          await pause();
+        }
+        return response;
+      }
+      if (path.includes("/git/trees/"))
+        return Response.json({
+          sha: "tree" + revision,
+          truncated,
+          tree: [
+            ...extra,
+            ...folders.flatMap((f) => [
+              ...(f
+                ? [{ type: "tree", path: f, sha: names[f] + revision }]
+                : []),
+              {
+                type: "blob",
+                path: (f ? f + "/" : "") + "SKILL.md",
+                sha: names[f],
+              },
+            ]),
+          ],
+        });
+      if (path.includes("/git/blobs/")) {
+        fetched.push(path);
+        if (failed) return new Response(null, { status: 503 });
+        const name = path.split("/").at(-1);
+        return Response.json({
+          encoding: "base64",
+          content: Buffer.from(
+            name === "invalid"
+              ? "invalid"
+              : "---\nname: " + name + "\ndescription: Notes\n---\n" + revision,
+          ).toString("base64"),
+        });
+      }
+      throw new Error(path);
+    });
+    const request = (
+      path: string,
+      method = "GET",
+      body?: unknown,
+      cookie = owner.cookie,
+    ) =>
+      server.request("/api/github/" + path, {
+        method,
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const state = new URL(
+      (await request("install")).headers.get("location")!,
+    ).searchParams.get("state");
+    const callback = (s: string | null, cookie = owner.cookie) =>
+      request(
+        "callback?code=ok&installation_id=7&state=" + s,
+        "GET",
+        undefined,
+        cookie,
+      );
+    expect((await callback(state)).headers.get("location")).toContain("failed");
+    visible = true;
+    expect(
+      (
+        await request("callback?setup_action=request&state=" + state)
+      ).headers.get("location"),
+    ).toContain("pending");
+    expect((await callback(state + "x")).headers.get("location")).toContain(
+      "failed",
+    );
+    expect(
+      (await callback(state, member.cookie)).headers.get("location"),
+    ).toContain("failed");
+    expect(await (await request("repos")).json()).toEqual([]);
+    expect((await callback(state)).headers.get("location")).toContain(
+      "connected",
+    );
+    const other = await person("Fern Vale", "fern@vale.example");
+    await other.request("workspaces", "POST", { name: "Vale" });
+    const otherState = new URL(
+      (await request("install", "GET", undefined, other.cookie)).headers.get(
+        "location",
+      )!,
+    ).searchParams.get("state");
+    expect(
+      (await callback(otherState, other.cookie)).headers.get("location"),
+    ).toContain("failed");
+    const connect = async () =>
+      (
+        await request("repos", "POST", { installationId: "7", repoId: "12" })
+      ).json();
+    const connected = await connect();
+    expect(connected.imported).toEqual(["guide", "notes", "draft"]);
+    const skill = async (name: string) =>
+      (await owner.request("skills/" + name)).json();
+    expect((await skill("guide")).files).toHaveLength(1);
+    expect((await member.request("skills/notes")).status).toBe(200);
+    expect((await skill("draft")).source.folder).toBe("notes/draft");
+    expect(
+      await (await owner.request("skills/draft/versions")).json(),
+    ).toMatchObject([
+      {
+        message: "Update notes",
+        commitAuthor: "Callum Fraser",
+        commitUrl: "https://github.com/brackenmoor/skills/commit/head1",
+      },
+    ]);
+    for (const [path, method, body] of [
+      ["draft", "DELETE", undefined],
+      ["draft", "PUT", { description: "Notes", instructions: "test" }],
+      ["draft/restore", "POST", { version: 1 }],
+      [
+        "draft/files",
+        "PUT",
+        { files: (await skill("draft")).files, message: "Update" },
+      ],
+    ] as const) {
+      const result = await owner.request("skills/" + path, method, body);
+      expect(result.status).toBe(409);
+    }
+    const webhook = (
+      event: string,
+      valid = true,
+      fields: Record<string, unknown> = {},
+    ) => {
+      const body = JSON.stringify({
+        action: "deleted",
+        installation: { id: 7 },
+        repository: repo,
+        ref: "refs/heads/main",
+        ...fields,
+      });
+      return server.request("/api/github/webhook", {
+        method: "POST",
+        body,
+        headers: {
+          "x-github-event": event,
+          "x-hub-signature-256":
+            "sha256=" +
+            (valid
+              ? createHmac("sha256", "hook").update(body).digest("hex")
+              : "bad"),
+        },
+      });
+    };
+    expect((await webhook("push", false)).status).toBe(401);
+    expect((await webhook("push")).status).toBe(204);
+    expect((await skill("notes")).version).toBe(1);
+    revision++;
+    await webhook("push", true, { ref: "refs/heads/draft" });
+    expect((await skill("notes")).version).toBe(1);
+    await webhook("push");
+    expect((await skill("notes")).version).toBe(2);
+    folders = folders.filter((f) => f !== "notes/draft");
+    revision++;
+    truncated = true;
+    await webhook("push");
+    expect((await skill("draft")).version).toBe(2);
+    truncated = false;
+    failed = true;
+    await webhook("push");
+    expect((await skill("draft")).version).toBe(2);
+    failed = false;
+    folders.push("clash", "invalid", "z-guide");
+    names["z-guide"] = "guide";
+    names.notes = "invalid";
+    await owner.request("skills", "POST", {
+      name: "local",
+      description: "Local",
+      instructions: "Notes",
+    });
+    await webhook("push");
+    expect((await owner.request("skills/draft")).status).toBe(404);
+    const [{ repos }] = await (await request("repos")).json();
+    expect((await skill("notes")).version).toBe(2);
+    expect((await skill("local")).source).toBeUndefined();
+    expect(repos[0].problems).toContain("z-guide: Duplicate skill name: guide");
+    expect(repos[0].problems).toContain("clash");
+    expect(repos[0].problems).toContain("invalid");
+    await request("repos/" + connected.id, "DELETE");
+    expect((await skill("notes")).source).toBeUndefined();
+    expect(
+      (
+        await owner.request("skills/notes", "PUT", {
+          description: "Local",
+          instructions: "Edit",
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      await (await owner.request("skills/notes/versions")).json(),
+    ).toContainEqual(
+      expect.objectContaining({
+        commitUrl: "https://github.com/brackenmoor/skills/commit/head1",
+      }),
+    );
+    folders = ["new"];
+    names.new = "new";
+    await connect();
+    revision++;
+    function gate() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { resolve, promise };
+    }
+    const started = gate(),
+      release = gate();
+    pauseCommit = async () => {
+      started.resolve();
+      await release.promise;
+    };
+    const slow = webhook("push");
+    await started.promise;
+    try {
+      expect(
+        (
+          await owner.request("skills", "POST", {
+            name: "during-fetch",
+            description: "Notes",
+            instructions: "Notes",
+          })
+        ).status,
+      ).toBe(201);
+      revision++;
+      await webhook("push");
+    } finally {
+      release.resolve();
+    }
+    await slow;
+    expect((await skill("new")).files[0].content).toMatch(
+      new RegExp(String(revision) + "$"),
+    );
+    expect((await skill("new")).version).toBe(2);
+    extra = [
+      { type: "blob", path: "new/large", sha: "oversized", size: 1048577 },
+    ];
+    revision++;
+    await webhook("push");
+    expect(fetched.some((path) => path.endsWith("/oversized"))).toBe(false);
+    expect(
+      (await (await request("repos")).json())[0].repos[0].problems,
+    ).toContain("new/large");
+    extra = Array.from({ length: 400 }, (_, i) => ({
+      type: "blob",
+      path: "new/file" + i,
+      sha: "candidate",
+      size: 1,
+    }));
+    revision++;
+    await webhook("push");
+    expect(fetched.some((path) => path.endsWith("/candidate"))).toBe(false);
+    expect(
+      (await (await request("repos")).json())[0].repos[0].problems,
+    ).toContain("400 candidate files");
+    extra = [];
+    names.new = "renamed";
+    revision++;
+    await webhook("push");
+    expect((await owner.request("skills/new")).status).toBe(404);
+    repo.full_name = "brackenmoor/library";
+    await webhook("repository", true, { action: "renamed" });
+    expect((await skill("renamed")).source.fullName).toBe(repo.full_name);
+    await webhook("installation_repositories", true, {
+      action: "removed",
+      repositories_removed: [repo],
+    });
+    expect((await skill("renamed")).source).toBeUndefined();
+    folders = ["final"];
+    names.final = "final";
+    await connect();
+    await webhook("installation");
+    expect((await owner.request("skills/final", "DELETE")).status).toBe(204);
+    expect((await skill("renamed")).source).toBeUndefined();
+    expect((await owner.request("skills/renamed", "DELETE")).status).toBe(204);
+  } finally {
+    Object.assign(env, settings);
+  }
+});
+
+test("previews, imports and updates editable private skills from a public archive", async () => {
+  const owner = await person("Vale Reed", "reed@fern.example"),
+    other = await person("Moss Dale", "dale@fern.example");
+  const ws = await (
+    await owner.request("workspaces", "POST", { name: "Fern" })
+  ).json();
+  await db.client
+    .insert(membership)
+    .values({ userId: other.userId, workspaceId: ws.id, role: "member" });
+  let revision = 1,
+    removed = false;
+  const server = createApp(db, auth, null, async (input, init) => {
+    const url = new URL(String(input));
+    expect(url.origin).toBe("https://codeload.github.com");
+    expect(init?.redirect).toBe("error");
+    if (url.pathname.includes("/missing/"))
+      return new Response(null, { status: 404 });
+    if (url.pathname.includes("/large/"))
+      return new Response(new Uint8Array(25 * 1048576 + 1));
+    const base = "fern-main/",
+      doc = (name: string) =>
+        "---\nname: " + name + "\ndescription: Notes\n---\n" + revision;
+    return new Response(
+      gzipTar([
+        ["pax", "52 comment=" + String(revision).repeat(40) + "\n", "g"],
+        [base, "", "5"],
+        [base + (removed ? "moved" : "notes") + "/SKILL.md", doc("notes")],
+        [base + "notes/icon", "\0"],
+        [base + "notes/sub/SKILL.md", doc("sub")],
+        [base + "invalid/SKILL.md", "bad"],
+      ]),
+    );
+  });
+  const post = (path: string, body: unknown, cookie = owner.cookie) =>
+    server.request("/api/" + path, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const url = "fern/library",
+    preview = (url: string) => post("imports/github/preview", { url }),
+    save = () => post("imports/github", { url, names: ["notes"] });
+  expect(await (await preview(url)).json()).toMatchObject({
+    sha: "1".repeat(40),
+    skills: [
+      { folder: "invalid", reason: expect.any(String) },
+      { name: "notes", skipped: ["notes/icon is not text."] },
+      { name: "sub" },
+    ],
+  });
+  expect(
+    await (
+      await preview(
+        "https://github.com/fern/library/blob/main/notes/sub/SKILL.md",
+      )
+    ).json(),
+  ).toMatchObject({ skills: [{ name: "sub" }] });
+  expect(await (await preview("fern/missing")).json()).toEqual({
+    message: "Could not find that repo or branch. It must be public.",
+  });
+  expect(await (await preview("fern/large")).json()).toEqual({
+    message: "Keep the download within 25 MB.",
+  });
+  expect(await (await owner.request("skills")).json()).toEqual([]);
+  expect(await (await save()).json()).toMatchObject({ imported: ["notes"] });
+  expect(await (await save()).json()).toMatchObject({
+    imported: [],
+    skipped: ["notes: A skill with this name already exists"],
+  });
+  const detail = async () => (await owner.request("skills/notes")).json();
+  expect(await detail()).toMatchObject({
+    access: "edit",
+    origin: {
+      repo: url,
+      sha: "1111111",
+      url: "https://github.com/fern/library/tree/HEAD/notes",
+    },
+    files: [{ path: "SKILL.md" }],
+  });
+  expect((await other.request("skills/notes")).status).toBe(404);
+  const update = "skills/notes/update-from-origin";
+  expect((await post(update, {}, other.cookie)).status).toBe(404);
+  expect(
+    (
+      await owner.request("skills/notes/access", "PUT", {
+        grants: [{ kind: "user", id: other.userId, level: "use" }],
+      })
+    ).status,
+  ).toBe(200);
+  expect((await post(update, {}, other.cookie)).status).toBe(403);
+  expect(await (await post(update, {})).json()).toEqual({
+    message: "Already up to date.",
+  });
+  revision++;
+  expect(await (await post(update, {})).json()).toEqual({
+    message: "Updated from GitHub.",
+  });
+  expect(await detail()).toMatchObject({
+    version: 2,
+    message: "Update from fern/library",
+    origin: { sha: "2222222" },
+  });
+  removed = true;
+  expect((await post(update, {})).status).toBe(400);
+  expect(await detail()).toMatchObject({
+    version: 2,
+    origin: { sha: "2222222" },
+  });
+  for (let n = 6; n < 10; n++)
+    expect(
+      (await preview("https://elsewhere.example/fern/library")).status,
+    ).toBe(400);
+  expect((await preview(url)).status).toBe(429);
+});

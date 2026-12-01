@@ -10,7 +10,7 @@ import { ListRow } from "../components/ui/list-row";
 import { DiffBlock } from "../components/ui/diff-block";
 const versions = skillDetail
   .pick({ message: true, authorName: true, authorAgent: true, createdAt: true })
-  .extend({ number: z.number() })
+  .extend({ number: z.number(), commitUrl: z.url().nullish() })
   .array();
 const snapshot = skillDetail.pick({ files: true });
 type Files = z.infer<typeof snapshot>["files"];
@@ -137,7 +137,8 @@ export function History({
                   variant="bare"
                   onClick={() => select(v.number)}
                 >
-                  v{v.number} · {v.message}
+                  v{v.number}
+                  {!v.commitUrl && " · " + v.message}
                 </Button>
               }
               meta={
@@ -149,6 +150,7 @@ export function History({
               }
               trailing={
                 <>
+                  {v.commitUrl && <a href={v.commitUrl}>{v.message}</a>}
                   {live === v.number && <Tag tone="accent">Live</Tag>}
                   {edit &&
                     (v.number === live ? live > 1 : selected === v.number) && (

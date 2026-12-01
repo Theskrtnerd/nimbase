@@ -103,6 +103,7 @@ function serve(
   unsent: string[] = [],
 ) {
   const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path === "/api/skills/notes/files") return Response.json(detail);
     if (path === "/api/people")
       return Response.json([{ ...session.user, role: "admin" }]);
     if (path === "/api/auth/sign-out") {
@@ -191,6 +192,7 @@ test("creates the first skill, reads markdown and switches files", async () => {
   const user = await open();
   expect(await screen.findByText("No skills yet.")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "New skill" }));
+  await user.click(screen.getByRole("menuitem", { name: "Write a skill" }));
   await user.type(screen.getByLabelText("Name"), "draft");
   await user.type(screen.getByLabelText("Description"), "Prepare notes");
   await user.type(screen.getByLabelText("Instructions"), "# Notes");
@@ -503,5 +505,69 @@ test("workspace creation resumes agent sign-in", async () => {
     expect(replace).toHaveBeenCalledWith(
       "/api/auth/oauth2/authorize?client_id=sample",
     ),
+  );
+});
+
+test("imports selected skills through the New skill menu", async () => {
+  const fetch = serve(session);
+  const user = await open();
+  await user.click(await screen.findByRole("button", { name: "New skill" }));
+  await user.click(
+    screen.getByRole("menuitem", { name: "Import from GitHub" }),
+  );
+  await user.type(screen.getByLabelText("GitHub link"), "fern/library");
+  fetch.mockResolvedValueOnce(
+    Response.json({
+      skills: [
+        { name: "notes", folder: "notes", description: "Notes" },
+        {
+          name: "draft",
+          folder: "draft",
+          description: "Draft",
+          reason: "A skill with this name already exists",
+        },
+      ],
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Find skills" }));
+  expect(
+    (
+      (await screen.findByRole("checkbox", {
+        name: /draft/,
+      })) as HTMLInputElement
+    ).disabled,
+  ).toBe(true);
+  fetch.mockResolvedValueOnce(
+    Response.json({ imported: ["notes"], skipped: [] }),
+  );
+  await user.click(screen.getByRole("button", { name: "Import" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/imports/github",
+    expect.objectContaining({
+      body: JSON.stringify({ url: "fern/library", names: ["notes"] }),
+    }),
+  );
+});
+test("uploads one zipped skill folder and reports binary files", async () => {
+  const { zipSync, strToU8 } = await import("fflate");
+  const fetch = serve(session);
+  const user = await open();
+  await user.click(await screen.findByRole("button", { name: "New skill" }));
+  await user.click(screen.getByRole("menuitem", { name: "Upload a file" }));
+  const bytes = zipSync({
+    "notes/SKILL.md": strToU8(
+      "---\nname: notes\ndescription: Notes\n---\nRead notes.",
+    ),
+    "notes/icon": new Uint8Array([0]),
+  });
+  const file = new File([new Uint8Array(bytes)], "notes.skill");
+  await user.upload(screen.getByLabelText("Upload a file"), file);
+  expect(
+    await screen.findByText(/Skipped \(not text\): notes\/icon/),
+  ).toBeTruthy();
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/skills/notes/files",
+    expect.objectContaining({ method: "PUT" }),
   );
 });
