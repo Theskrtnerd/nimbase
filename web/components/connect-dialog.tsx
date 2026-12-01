@@ -26,6 +26,14 @@ export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
       "claude mcp add --scope user --transport http nimbase " + address,
     Codex: "codex mcp add nimbase --url " + address,
   };
+  const links: Record<string, [string, string]> = {
+    Claude: [
+      "Add to Claude",
+      "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nimbase&connectorUrl=" +
+        encodeURIComponent(address),
+    ],
+    ChatGPT: ["Open ChatGPT", "https://chatgpt.com/plugins"],
+  };
   const guidance = {
     "Claude Code": (
       <>
@@ -34,7 +42,8 @@ export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
       </>
     ),
     Claude: "Or in Claude, open Plugins, then Add, then Add custom connector.",
-    ChatGPT: "In ChatGPT, open Plugins, then Add, then Add custom MCP server.",
+    ChatGPT:
+      "Click Add, then Add custom MCP server. Paste this address and create it as a plugin. In a new chat, type @ and pick Nimbase.",
     Codex: (
       <>
         Then run <code className="font-mono">codex mcp login nimbase</code>.
@@ -72,19 +81,12 @@ export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
         </>
       ) : (
         <>
-          {agent === "Claude" && (
+          {links[agent] && (
             <Button
               className="self-start"
-              onClick={() =>
-                window.open(
-                  "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nimbase&connectorUrl=" +
-                    encodeURIComponent(address),
-                  "_blank",
-                  "noopener",
-                )
-              }
+              onClick={() => window.open(links[agent][1], "_blank", "noopener")}
             >
-              Add to Claude
+              {links[agent][0]}
             </Button>
           )}
           <CommandBlock

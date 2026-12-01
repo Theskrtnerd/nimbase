@@ -273,6 +273,10 @@ test("connects each agent from the sidebar using the current origin", async () =
     connectorUrl: address,
   });
   launch.mockClear();
+  await user.click(screen.getByRole("radio", { name: /^ChatGPT/ }));
+  await user.click(screen.getByRole("button", { name: "Open ChatGPT" }));
+  expect(launch.mock.calls[0][0]).toBe("https://chatgpt.com/plugins");
+  launch.mockClear();
   await user.click(screen.getByRole("radio", { name: /^Cursor/ }));
   expect(screen.getByText(location.origin + "/mcp")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Add to Cursor" }));
