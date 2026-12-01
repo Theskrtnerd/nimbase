@@ -330,6 +330,15 @@ test("disconnects an agent from its sidebar menu", async () => {
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(Response.json([]));
   await user.click(screen.getByRole("menuitem", { name: "Disconnect" }));
+  expect(fetch).not.toHaveBeenCalledWith(
+    "/api/agents/Claude%20Code",
+    expect.anything(),
+  );
+  await user.click(
+    within(
+      await screen.findByRole("dialog", { name: "Disconnect Claude Code?" }),
+    ).getByRole("button", { name: "Disconnect" }),
+  );
   expect(fetch).toHaveBeenCalledWith(
     "/api/agents/Claude%20Code",
     expect.objectContaining({ method: "DELETE" }),

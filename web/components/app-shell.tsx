@@ -2,7 +2,9 @@ import { z } from "zod";
 import { NewStack, stackList } from "../pages/stack";
 import { agents } from "../../shared/skills";
 import { request, ago, useResource } from "../lib/api";
+import { useAction } from "../lib/action";
 import { ConnectDialog } from "./connect-dialog";
+import { Dialog, DialogContent, DialogFooter } from "./ui/dialog";
 import { AgentLogo } from "./agent-logos";
 import { useTheme, setTheme } from "../lib/theme";
 import { Account } from "../session";
@@ -76,7 +78,8 @@ export function AppShell() {
   const [connecting, setConnecting] = useState(false);
   const [revision, setRevision] = useState(0);
   const { data } = useResource("agents", agents, revision);
-  const [error, setError] = useState("");
+  const [disconnecting, setDisconnecting] = useState<string>();
+  const disconnect = useAction();
   const { pathname } = useLocation();
   const toggle = (
     <IconButton
@@ -169,22 +172,7 @@ export function AppShell() {
                   </SidebarItem>
                 </MenuTrigger>
                 <MenuContent width="sm" align="start">
-                  <MenuItem
-                    danger
-                    onSelect={async () => {
-                      try {
-                        await request(
-                          "agents/" + encodeURIComponent(name),
-                          z.null(),
-                          "DELETE",
-                        );
-                        setRevision((v) => v + 1);
-                        setError("");
-                      } catch (e) {
-                        setError((e as Error).message);
-                      }
-                    }}
-                  >
+                  <MenuItem danger onSelect={() => setDisconnecting(name)}>
                     <Unplug />
                     Disconnect
                   </MenuItem>
@@ -282,9 +270,45 @@ export function AppShell() {
           }}
         />
       )}
+      {disconnecting && (
+        <Dialog open onOpenChange={() => setDisconnecting(undefined)}>
+          <DialogContent title={"Disconnect " + disconnecting + "?"}>
+            <p>It loses access to your skills until you connect it again.</p>
+            {disconnect.error && (
+              <p role="alert" className="text-danger">
+                {disconnect.error}
+              </p>
+            )}
+            <DialogFooter>
+              <Button
+                variant="bare"
+                onClick={() => setDisconnecting(undefined)}
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={disconnect.busy}
+                variant="danger"
+                onClick={() =>
+                  disconnect.run(async () => {
+                    await request(
+                      "agents/" + encodeURIComponent(disconnecting),
+                      z.null(),
+                      "DELETE",
+                    );
+                    setRevision((v) => v + 1);
+                    setDisconnecting(undefined);
+                  })
+                }
+              >
+                Disconnect
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       <main className="relative min-w-0 flex-1 overflow-auto">
         <Outlet context={refreshStacks} />
-        {error && <p role="alert">{error}</p>}
       </main>
     </div>
   );
