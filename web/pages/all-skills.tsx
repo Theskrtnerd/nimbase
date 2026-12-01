@@ -58,15 +58,15 @@ export function AllSkills({
       <div className="p-6">
         {error ||
           (data && (
-            <Card>
+            <Card className="overflow-x-auto">
               {data.length ? (
-                <Table className="table-fixed">
+                <Table className="min-w-190 table-fixed">
                   <colgroup>
                     <col className="w-56 max-lg:w-44" />
                     <col />
-                    <col className="w-40 max-lg:hidden" />
+                    <col className="w-40 max-lg:w-32" />
                     <col className="w-20" />
-                    <col className="w-56 max-lg:hidden" />
+                    <col className="w-56 max-lg:w-48" />
                   </colgroup>
                   <thead>
                     <TableHeaderRow>
@@ -77,16 +77,7 @@ export function AllSkills({
                         "Version",
                         "Last change",
                       ].map((label) => (
-                        <TableHead
-                          key={label}
-                          className={
-                            label === "Last change" || label === "Shared with"
-                              ? "max-lg:hidden"
-                              : undefined
-                          }
-                        >
-                          {label}
-                        </TableHead>
+                        <TableHead key={label}>{label}</TableHead>
                       ))}
                     </TableHeaderRow>
                   </thead>
@@ -107,13 +98,13 @@ export function AllSkills({
                         <TableCell className="truncate">
                           {row.description}
                         </TableCell>
-                        <TableCell className="max-lg:hidden">
+                        <TableCell className="truncate">
                           {audience(row)}
                         </TableCell>
                         <TableCell className="font-mono">
                           v{row.version}
                         </TableCell>
-                        <TableCell className="text-label text-ink-faint truncate max-lg:hidden">
+                        <TableCell className="text-label text-ink-faint truncate">
                           {ago(row.createdAt)} ·{" "}
                           {row.authorAgent
                             ? `${row.authorName.trim().split(/\s+/)[0]}'s agent`

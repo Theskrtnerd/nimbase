@@ -339,6 +339,9 @@ test("confirms before deleting a skill", async () => {
   expect(
     await screen.findByRole("dialog", { name: "Delete review?" }),
   ).toBeTruthy();
+  expect(
+    await screen.findByText("This removes the skill and its history."),
+  ).toBeTruthy();
   await user.click(await button("Delete"));
   expect(await screen.findByText("No skills yet.")).toBeTruthy();
   expect(fetch).toHaveBeenCalledWith(
@@ -693,7 +696,7 @@ test("places the scrollable file list before the card and sharing panel", async 
   const layout = files.parentElement!;
   expect(layout.classList.contains("flex-col")).toBe(true);
   expect(layout.classList.contains("lg:flex-row")).toBe(true);
-  expect(files.classList.contains("overflow-x-auto")).toBe(true);
+  expect(files.classList.contains("flex-wrap")).toBe(true);
   expect(files.nextElementSibling?.nextElementSibling?.tagName).toBe("ASIDE");
 });
 

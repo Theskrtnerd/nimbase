@@ -168,7 +168,12 @@ function Detail({ name }: { name: string }) {
           {deleting && (
             <Dialog open onOpenChange={() => confirm(false)}>
               <DialogContent title={"Delete " + name + "?"}>
-                <p>This removes the skill and its history for everyone.</p>
+                <p>
+                  This removes the skill and its history
+                  {access.data?.grants.length === 0 && !access.data.link
+                    ? "."
+                    : " for everyone."}
+                </p>
                 {action.error && (
                   <p role="alert" className="text-danger">
                     {action.error}
@@ -228,16 +233,13 @@ function Files({
   return (
     <>
       {" "}
-      <nav
-        aria-label="Files"
-        className="flex gap-1 overflow-x-auto lg:grid lg:w-46 lg:overflow-visible"
-      >
+      <nav aria-label="Files" className="flex flex-wrap gap-1 lg:grid lg:w-46">
         {data.files.map((f) => (
           <Button
             key={f.path}
             variant="bare"
             className={
-              "justify-start font-mono max-lg:shrink-0 " +
+              "justify-start font-mono " +
               (path === f.path ? "bg-accent-tint" : "")
             }
             aria-pressed={path === f.path}
