@@ -179,7 +179,7 @@ export async function handleMcp(
     () =>
       run((a) => {
         const token = uploadToken(secret, a, agent);
-        return `Run this once for each skill folder (the folder that holds SKILL.md):\n\ntar -czf - -C <folder> . | curl -sS --data-binary @- '${origin}/api/uploads/${token}'\n\nThe link works for 10 minutes. Each run prints what was saved.`;
+        return `Run this once for each skill folder (the folder that holds SKILL.md):\n\ntar -czf - -C <folder> . | curl -sS --data-binary @- -H 'X-Message: <what changed, one line>' '${origin}/api/uploads/${token}'\n\nThe link works for 10 minutes. Each run prints what was saved.`;
       }),
   );
   server.registerTool(

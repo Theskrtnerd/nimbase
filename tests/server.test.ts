@@ -563,6 +563,7 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     });
     return app.request(target, {
       method: "POST",
+      headers: { "x-message": "Add the notes" },
       body: new Uint8Array(
         gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)])),
       ),
@@ -590,6 +591,7 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   const detail = await (await owner.request("skills/folder")).json();
   expect(detail).toMatchObject({
     version: 1,
+    message: "Add the notes",
     authorAgent: "Claude Code",
     files: [
       { path: "SKILL.md", content: doc },

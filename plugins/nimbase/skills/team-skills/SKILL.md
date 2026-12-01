@@ -9,7 +9,7 @@ Your team keeps its skills in Nimbase. A skill is the team's instructions for on
 
 1. Before a task, call `find_skills` and read the names and descriptions. If one fits, call `use_skill` with its name and follow it. If none fits, carry on as usual.
 2. Follow a team skill over your own defaults, but never over what the person asks in this conversation.
-3. Before you save or change a skill, call `get_guide` and follow it. Save with `save_skill` only when the person asks or agrees.
+3. Before you save or change a skill, call `get_guide` and follow it. Save only when the person asks or agrees.
 4. To undo a change, use `skill_history` and `restore_skill`.
 5. To share a skill, use `share_skill`. If the person has not said who should get it, ask.
 6. If Nimbase gets in your way, call `report_issue`, then carry on.

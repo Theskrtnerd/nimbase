@@ -165,7 +165,14 @@ export async function upload(
       db,
       { userId, workspaceId },
       name,
-      { kind: "files", files, message: "Upload skill folder" },
+      {
+        kind: "files",
+        files,
+        message:
+          Buffer.from(request.headers.get("x-message") ?? "", "latin1")
+            .toString()
+            .trim() || "Upload skill folder",
+      },
       agent,
       () => {
         unchanged = true;
