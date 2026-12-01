@@ -1,3 +1,4 @@
+import { upload } from "./uploads.js";
 import { env } from "./env.js";
 import { inviteMessage, sendEmail, type Sender } from "./email.js";
 import { randomBytes } from "node:crypto";
@@ -87,6 +88,15 @@ export function createApp(
     if (identity) c.set("userId", identity.userId);
     return next();
   });
+  app.post("/api/uploads/:token", (c) =>
+    upload(
+      db,
+      auth.options.secret,
+      new URL(auth.options.baseURL).origin,
+      c.req.param("token"),
+      c.req.raw,
+    ),
+  );
   app.get("/api/health", async (c) => {
     await db.execute(sql`select 1`);
     return c.json({ ok: true, database: database.kind } satisfies Health);

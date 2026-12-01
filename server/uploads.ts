@@ -1,0 +1,186 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { isUtf8 } from "node:buffer";
+import { gunzipSync } from "node:zlib";
+import { z } from "zod";
+import {
+  saveSkill,
+  skillMetadata,
+  SkillError,
+  type Access,
+  type Db,
+} from "./skills.js";
+
+function signature(secret: string, payload: string) {
+  return createHmac("sha256", secret)
+    .update("upload:" + payload)
+    .digest("base64url");
+}
+export function uploadToken(secret: string, access: Access, agent: string) {
+  const payload = Buffer.from(
+    JSON.stringify({ ...access, agent, expires: Date.now() + 600000 }),
+  ).toString("base64url");
+  return payload + "." + signature(secret, payload);
+}
+function credential(secret: string, token: string) {
+  const match = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(token);
+  const invalidLink = new SkillError(404, "Invalid or expired upload link.");
+  try {
+    if (
+      match &&
+      timingSafeEqual(
+        Buffer.from(match[2]),
+        Buffer.from(signature(secret, match[1])),
+      )
+    ) {
+      const claims = z
+        .object({
+          userId: z.string().min(1),
+          workspaceId: z.string().min(1),
+          agent: z.string(),
+          expires: z.int(),
+        })
+        .parse(JSON.parse(Buffer.from(match[1], "base64url").toString()));
+      if (claims.expires > Date.now()) return claims;
+    }
+  } catch {
+    throw invalidLink;
+  }
+  throw invalidLink;
+}
+function invalid(): never {
+  throw new SkillError(400, "Send a valid gzipped tar archive.");
+}
+function field(data: Buffer) {
+  const end = data.indexOf(0);
+  return data.toString("utf8", 0, end < 0 ? data.length : end);
+}
+function paxPath(data: Buffer) {
+  let path: string | undefined;
+  for (let i = 0; i < data.length;) {
+    const space = data.indexOf(32, i);
+    if (space < 0 || space - i > 10) invalid();
+    const digits = data.toString("ascii", i, space);
+    if (!/^[1-9]\d*$/.test(digits)) invalid();
+    const end = i + Number(digits);
+    if (end <= space + 1 || end > data.length || data[end - 1] !== 10)
+      invalid();
+    const record = data.toString("utf8", space + 1, end - 1);
+    if (record.startsWith("path=")) path = record.slice(5);
+    i = end;
+  }
+  return path;
+}
+function unpack(tar: Buffer) {
+  const files: { path: string; content: string }[] = [];
+  const skipped: string[] = [];
+  let nextPath: string | undefined, globalPath: string | undefined;
+  for (let i = 0; i < tar.length;) {
+    const h = tar.subarray(i, i + 512);
+    if (h.length !== 512) invalid();
+    if (h.every((byte) => byte === 0)) break;
+    const sum = h.reduce(
+      (total, byte, index) => total + (index >= 148 && index < 156 ? 32 : byte),
+      0,
+    );
+    if (sum !== parseInt(field(h.subarray(148, 156)), 8)) invalid();
+    const sizeField = field(h.subarray(124, 136)).trim();
+    if (!/^[0-7]+$/.test(sizeField)) invalid();
+    const size = parseInt(sizeField, 8);
+    const data = tar.subarray(i + 512, i + 512 + size);
+    i += 512 + Math.ceil(size / 512) * 512;
+    if (i > tar.length) invalid();
+    const type = String.fromCharCode(h[156]);
+    if (type === "g") {
+      globalPath = paxPath(data) ?? globalPath;
+      continue;
+    }
+    if (type === "x") {
+      nextPath = paxPath(data) ?? nextPath;
+      continue;
+    }
+    if (type === "L") {
+      nextPath = field(data);
+      continue;
+    }
+    const prefix =
+      h.toString("ascii", 257, 263) === "ustar\0"
+        ? field(h.subarray(345, 500))
+        : "";
+    const path = (
+      nextPath ??
+      globalPath ??
+      (prefix ? prefix + "/" : "") + field(h.subarray(0, 100))
+    ).replace(/^(?:\.\/)+/, "");
+    nextPath = undefined;
+    if (type !== "0" && type !== "\0") continue;
+    const basename = path.split("/").at(-1)!;
+    if (
+      basename.startsWith("._") ||
+      basename === ".DS_Store" ||
+      path.split("/").includes(".git")
+    )
+      continue;
+    if (!isUtf8(data) || data.includes(0))
+      skipped.push(path.replace(/[\r\n]/g, " "));
+    else files.push({ path, content: data.toString() });
+  }
+  return { files, skipped };
+}
+async function archive(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) invalid();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > 4 * 1024 * 1024) {
+      await reader.cancel();
+      throw new SkillError(413, "Keep the archive within 4 MB.");
+    }
+    chunks.push(value);
+  }
+  try {
+    return unpack(
+      gunzipSync(Buffer.concat(chunks), { maxOutputLength: 64 * 1024 * 1024 }),
+    );
+  } catch {
+    invalid();
+  }
+}
+export async function upload(
+  db: Db,
+  secret: string,
+  origin: string,
+  token: string,
+  request: Request,
+) {
+  try {
+    const { userId, workspaceId, agent } = credential(secret, token);
+    const { files, skipped } = await archive(request);
+    const { name } = skillMetadata(files);
+    let unchanged = false;
+    const saved = await saveSkill(
+      db,
+      { userId, workspaceId },
+      name,
+      { kind: "files", files, message: "Upload skill folder" },
+      agent,
+      () => {
+        unchanged = true;
+      },
+    );
+    const line = unchanged
+      ? `${name} is already up to date (v${saved.version}).`
+      : `Saved ${name} v${saved.version} at ${origin}/skills/${name}`;
+    return new Response(
+      line +
+        (skipped.length ? "\nSkipped (not text): " + skipped.join(", ") : ""),
+    );
+  } catch (e) {
+    return e instanceof SkillError
+      ? new Response(e.message, { status: e.status })
+      : new Response("Upload failed.", { status: 500 });
+  }
+}

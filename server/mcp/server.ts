@@ -1,3 +1,4 @@
+import { uploadToken } from "../uploads.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
@@ -20,6 +21,7 @@ export async function handleMcp(
   access: Access | null,
   agent: string,
   origin: string,
+  secret: string,
 ) {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -161,10 +163,22 @@ export async function handleMcp(
       }),
   );
   server.registerTool(
+    "upload_link",
+    {
+      description: "Get a link to upload skill folders from disk.",
+      inputSchema: z.object({}),
+    },
+    () =>
+      run((a) => {
+        const token = uploadToken(secret, a, agent);
+        return `Run this once for each skill folder (the folder that holds SKILL.md):\n\ntar -czf - -C <folder> . | curl -sS --data-binary @- '${origin}/api/uploads/${token}'\n\nThe link works for 10 minutes. Each run prints what was saved.`;
+      }),
+  );
+  server.registerTool(
     "save_skill",
     {
       description:
-        "Create a skill, or save a new version of an existing one. The save is live at once for everyone who can use the skill.",
+        "Create a skill, or save a new version of an existing one. The save is live at once for everyone who can use the skill. For folders on disk, use upload_link.",
       inputSchema: agentSave.extend({
         name: agentSave.shape.name.describe(
           "Lowercase letters, digits and single hyphens. Use an existing name to update that skill.",

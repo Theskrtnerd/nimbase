@@ -14,7 +14,9 @@ A skill is the team's way of working. Follow it over your own defaults, but neve
 
 ## Saving a skill
 
-Save when the person asks you to save, share or update a skill, or agrees when you offer. Call save_skill with:
+Save when the person asks you to save, share or update a skill, or agrees when you offer. If the skill is already a folder on disk and you can run shell commands, call upload_link and run its command. If you have no shell or the network blocks the command, use save_skill.
+
+Call save_skill with:
 
 - name: lowercase letters, digits and single hyphens, at most 64 characters. Use the existing name to update a skill.
 - description: one or two sentences saying what the skill does and when to use it. Other agents choose skills by this text alone.

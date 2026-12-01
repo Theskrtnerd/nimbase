@@ -23,7 +23,7 @@ export type Db = PgDatabase<PgQueryResultHKT>;
 type File = z.infer<typeof api.file>;
 export class SkillError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 409,
+    readonly status: 400 | 403 | 404 | 409 | 413,
     message: string,
   ) {
     super(message);
@@ -149,6 +149,12 @@ function validate(name: string, files: File[]) {
       throw new SkillError(400, "Keep each file within 1 MB.");
   }
 
+  const fields = skillMetadata(files);
+  if (fields.name !== name)
+    throw new SkillError(400, "Match the front matter name to the skill name.");
+  return fields;
+}
+export function skillMetadata(files: File[]) {
   const content = files.find((f) => f.path === "SKILL.md")?.content;
   const match = content && header.exec(content);
   if (!match || match.index !== 0)
@@ -161,10 +167,10 @@ function validate(name: string, files: File[]) {
   }
   const fields = api.createSkill
     .pick({ name: true, description: true })
-    .parse(metadata);
-  if (fields.name !== name)
-    throw new SkillError(400, "Match the front matter name to the skill name.");
-  return fields;
+    .safeParse(metadata);
+  if (!fields.success)
+    throw new SkillError(400, fields.error.issues[0].message);
+  return fields.data;
 }
 const columns = {
   name: skill.name,
@@ -254,6 +260,7 @@ export async function saveSkill(
   name: string,
   change: Save,
   authorAgent: string | null = null,
+  onUnchanged?: () => void,
 ) {
   return db.transaction(async (tx) => {
     await lockWorkspace(tx, a.workspaceId);
@@ -338,8 +345,10 @@ export async function saveSkill(
             (old) => old.path === f.path && old.content === f.content,
           ),
         )
-      )
+      ) {
+        onUnchanged?.();
         return live;
+      }
       await tx.update(skill).set(fields).where(eq(skill.id, skillId));
       number = live.version + 1;
     }

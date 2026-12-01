@@ -126,6 +126,7 @@ export function connectorRoutes(
       ws ? { userId: identity.userId, workspaceId: ws.id } : null,
       identity.name,
       origin,
+      auth.options.secret,
     );
   });
   app.get("/api/consent", async (c) => {

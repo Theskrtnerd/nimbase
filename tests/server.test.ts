@@ -1,3 +1,4 @@
+import { gzipSync } from "node:zlib";
 import { unzipSync, strFromU8 } from "fflate";
 import { betterAuth } from "better-auth";
 import { randomBytes, createHash } from "node:crypto";
@@ -402,6 +403,7 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     "save_skill",
     "share_skill",
     "skill_history",
+    "upload_link",
     "use_skill",
   ]);
   expect((await call("get_guide")).isError).toBe(true);
@@ -519,6 +521,80 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   );
   expect(instructions).not.toContain("a".repeat(121));
   expect(await rpc("tools/list", {})).not.toHaveProperty("instructions");
+  const command = (await call("upload_link")).content[0].text;
+  const url = command.match(/'(https?:[^']+)'/)[1];
+  const post = (entries: [string, string, string?][], target = url) => {
+    const blocks = entries.flatMap(([path, content, type]) => {
+      const header = Buffer.alloc(512);
+      header.write(path);
+      const data = Buffer.from(content);
+      header.write(data.length.toString(8).padStart(11, "0"), 124);
+      header.fill(32, 148, 156);
+      header.write(type ?? "0", 156);
+      header.write(
+        header
+          .reduce((a, b) => a + b, 0)
+          .toString(8)
+          .padStart(6, "0") + "\0",
+        148,
+      );
+      return [header, data, Buffer.alloc((512 - (data.length % 512)) % 512)];
+    });
+    return app.request(target, {
+      method: "POST",
+      body: new Uint8Array(
+        gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)])),
+      ),
+    });
+  };
+  const doc = "---\nname: folder\ndescription: Folder notes\n---\nRead notes.";
+  const entries: [string, string, string?][] = [
+    ["./SKILL.md", doc],
+    ["./._SKILL.md", "metadata"],
+    [".git/HEAD", "ref: refs/heads/main"],
+    ["pax", "21 path=./notes/info\n", "x"],
+    ["short", "Notes"],
+    ["assets/logo.png", "\0"],
+  ];
+  const uploaded = await post(entries);
+  expect(uploaded.status).toBe(200);
+  expect(await uploaded.text()).toBe(
+    "Saved folder v1 at " +
+      new URL(url).origin +
+      "/skills/folder\nSkipped (not text): assets/logo.png",
+  );
+  expect(await (await post(entries)).text()).toContain(
+    "folder is already up to date (v1).",
+  );
+  const detail = await (await owner.request("skills/folder")).json();
+  expect(detail).toMatchObject({
+    version: 1,
+    authorAgent: "Claude Code",
+    files: [
+      { path: "SKILL.md", content: doc },
+      { path: "notes/info", content: "Notes" },
+    ],
+  });
+  for (const [archive, message] of [
+    [[], "SKILL.md"],
+    [[["SKILL.md", doc.replace("name: folder", "name: BAD")]], "lowercase"],
+  ] as [typeof entries, string][]) {
+    const response = await post(archive);
+    expect(response.status).toBe(400);
+    expect(response.headers.get("content-type")).toContain("text/plain");
+    expect(await response.text()).toContain(message);
+  }
+  expect(
+    (await post(entries, url.slice(0, -1) + (url.endsWith("a") ? "b" : "a")))
+      .status,
+  ).toBe(404);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 600000);
+  try {
+    expect((await post(entries)).status).toBe(404);
+  } finally {
+    clock.mockRestore();
+  }
   const second = await connection(send, other.cookie);
   await rpc("tools/list", {}, second.token);
   expect((await owner.request("agents/Claude%20Code", "DELETE")).status).toBe(
