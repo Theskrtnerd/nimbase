@@ -33,9 +33,8 @@ export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
         in.
       </>
     ),
-    Claude:
-      "Or in Claude, open Customize, then Connectors, then Add custom connector.",
-    ChatGPT: "In ChatGPT, open Plugins, then Add custom MCP server.",
+    Claude: "Or in Claude, open Plugins, then Add, then Add custom connector.",
+    ChatGPT: "In ChatGPT, open Plugins, then Add, then Add custom MCP server.",
     Codex: (
       <>
         Then run <code className="font-mono">codex mcp login nimbase</code>.
