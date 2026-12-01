@@ -364,6 +364,18 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   expect(challenge.headers.get("www-authenticate")).toContain(
     "/.well-known/oauth-protected-resource/mcp",
   );
+  expect((await challenge.json())._meta["mcp/www_authenticate"]).toEqual([
+    challenge.headers.get("www-authenticate"),
+  ]);
+  expect(challenge.headers.get("www-authenticate")).not.toContain("error=");
+  expect(
+    (
+      await app.request("/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer stale" },
+      })
+    ).headers.get("www-authenticate"),
+  ).toContain('error="invalid_token"');
   for (const path of [
     "oauth-protected-resource",
     "oauth-authorization-server",
@@ -406,6 +418,15 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     "upload_link",
     "use_skill",
   ]);
+  for (const tool of (await rpc("tools/list", {})).tools)
+    expect(tool).toMatchObject({
+      title: expect.any(String),
+      annotations: {
+        readOnlyHint: expect.any(Boolean),
+        destructiveHint: expect.any(Boolean),
+        openWorldHint: expect.any(Boolean),
+      },
+    });
   expect((await call("get_guide")).isError).toBe(true);
   await owner.request("workspaces", "POST", { name: "Brackenmoor" });
   await other.request("workspaces", "POST", { name: "Brackenmoor" });
@@ -418,15 +439,6 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   expect((await call("get_guide")).content[0].text).toContain("# Nimbase");
   expect((await call("find_skills")).content[0].text).toBe("No skills found.");
   const input = {
-  for (const tool of (await rpc("tools/list", {})).tools)
-    expect(tool).toMatchObject({
-      title: expect.any(String),
-      annotations: {
-        readOnlyHint: expect.any(Boolean),
-        destructiveHint: expect.any(Boolean),
-        openWorldHint: expect.any(Boolean),
-      },
-    });
     name: "draft",
     description: "Prepare notes",
     instructions: "Write notes.",

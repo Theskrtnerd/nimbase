@@ -111,13 +111,28 @@ export function connectorRoutes(
       return c.body(null, 403);
     const identity = await connector(database, auth, c.req.raw.headers);
     if (!identity) {
-      c.header(
-        "WWW-Authenticate",
+      const challenge = [
         'Bearer resource_metadata="' +
           origin +
           '/.well-known/oauth-protected-resource/mcp"',
+        'scope="offline_access"',
+        ...(/^Bearer /i.test(c.req.header("authorization") ?? "")
+          ? [
+              'error="invalid_token"',
+              'error_description="The access token is expired or not valid"',
+            ]
+          : []),
+      ].join(", ");
+      c.header("WWW-Authenticate", challenge);
+      return c.json(
+        {
+          jsonrpc: "2.0",
+          error: { code: -32001, message: "Sign in to Nimbase." },
+          id: null,
+          _meta: { "mcp/www_authenticate": [challenge] },
+        },
+        401,
       );
-      return c.json({ error: "unauthorized" }, 401);
     }
     const ws = await currentWorkspace(identity.userId);
     return handleMcp(
