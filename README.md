@@ -45,9 +45,9 @@ Open http://localhost:5173. You are signed in as a sample user.
 
 ## Contributing
 
-Pull requests are welcome. Run `corepack pnpm check` first. Before we merge your first one, we ask you to sign a contributor agreement.
+Pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Found a security problem? Report it privately through the repo's Security tab, not in a public issue.
+Found a security problem? Report it privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Licence
 

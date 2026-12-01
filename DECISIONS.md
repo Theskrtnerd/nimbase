@@ -33,7 +33,7 @@ Where the product and the infrastructure stand.
 
 - One connector serves every agent: a remote MCP server with OAuth, at `/mcp` on the app's address.
 - The web app has a connect step for each agent, and lists the agents a person has connected. A person can disconnect an agent.
-- Tools: guide, find, use, save, history, restore, share and report an issue.
+- Tools: guide, find, use, save, upload link, history, restore, share and report an issue.
 - The connector's opening instructions tell an agent to look for a skill before it starts a task, and name the skills the person can use.
 - Every call carries the agent's name, so each change shows who made it.
 - One plugin serves Claude Code, Cursor and Codex. It adds the connector and one built-in skill.
@@ -56,6 +56,7 @@ Where the product and the infrastructure stand.
 - Two levels: can use and can edit.
 - Admins can see and edit every skill and stack in their workspace.
 - Sharing a stack shares its skills.
+- A stack passes a skill on only while the person who made the stack can edit that skill.
 - No install step. Once a skill is shared with you, your connected agents can use it.
 - A link lets anyone view and download a skill. It is off by default, needs no sign-in and never allows editing.
 - Links cover people outside the workspace. There are no email guests for now.
@@ -67,6 +68,7 @@ Where the product and the infrastructure stand.
 - Each version records its author: a person or their agent.
 - Each version carries a one-line message, written by the agent on save.
 - Undo and restore bring an earlier version back as a new version.
+- A version holds at most 50 files, 1 MB per file and 4 MB in total.
 
 ## Infrastructure
 
@@ -82,15 +84,15 @@ Where the product and the infrastructure stand.
 - Checks: TypeScript, ESLint, Prettier and Vitest, run by `pnpm check`.
 - Address: `skills.nimbase.ai`, with the API under `/api`.
 - One hosted version, kept self-hostable with a Docker image and a compose file with Postgres.
-- Hosting: Vercel for the app and Neon for Postgres. Production builds apply database changes.
+- Hosting: Vercel for the app and Neon for Postgres. A push to `main` deploys, and production builds apply database changes.
 - On a laptop, `NIMBASE_AUTH_DISABLED=true` signs in a sample user without OAuth keys. It works only on localhost and never in production.
-- CI runs only when started by hand.
+- CI runs on every push to `main` and every pull request.
 
 ## Open source
 
 - AGPL-3.0 for everything, the CLI included.
-- Private until a first version works. The history is written to be published.
-- A contributor agreement starts when the repo goes public.
+- Public on GitHub, with its full history.
+- Outside changes come as pull requests. A contributor signs an agreement before their first one is merged.
 
 ## Order
 
@@ -100,7 +102,6 @@ Next:
 
 1. Publish the CLI on npm.
 2. List the plugin in each app's directory.
-3. Make the repo public.
 
 ## Later
 

@@ -4,7 +4,7 @@ Rules for every agent working in this repo. Agent guidance lives only in this fi
 
 ## Open source
 
-- This repo will be public, with its full history. Write every file and commit message as if it already is.
+- This repo is public, with its full history. Write every file and commit message for that audience.
 - Never commit secrets, keys or `.env` files.
 - Never name real companies, clients or people. Sample data is fictional only.
 
@@ -31,5 +31,5 @@ Rules for every agent working in this repo. Agent guidance lives only in this fi
 
 ## Git
 
-- Never open a pull request. Commit and push straight to `main`.
+- Maintainers commit and push straight to `main`. Everyone else opens a pull request.
 - Commit and push only after the user approves the change.
