@@ -418,6 +418,15 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   expect((await call("get_guide")).content[0].text).toContain("# Nimbase");
   expect((await call("find_skills")).content[0].text).toBe("No skills found.");
   const input = {
+  for (const tool of (await rpc("tools/list", {})).tools)
+    expect(tool).toMatchObject({
+      title: expect.any(String),
+      annotations: {
+        readOnlyHint: expect.any(Boolean),
+        destructiveHint: expect.any(Boolean),
+        openWorldHint: expect.any(Boolean),
+      },
+    });
     name: "draft",
     description: "Prepare notes",
     instructions: "Write notes.",

@@ -82,10 +82,14 @@ export async function handleMcp(
       };
     }
   }
-  const annotations = { readOnlyHint: true };
+  const closed = { destructiveHint: false, openWorldHint: false };
+  const annotations = { readOnlyHint: true, ...closed };
+  const adds = { readOnlyHint: false, ...closed };
+  const replaces = { ...adds, destructiveHint: true };
   server.registerTool(
     "get_guide",
     {
+      title: "Read the guide",
       description:
         "Read how to use Nimbase, this team's registry of agent skills. Call it once before any other Nimbase tool.",
       inputSchema: z.object({}),
@@ -96,6 +100,7 @@ export async function handleMcp(
   server.registerTool(
     "find_skills",
     {
+      title: "Find skills",
       description:
         "List the team's skills with their descriptions. Call it before starting a task to see whether the team has a skill for it.",
       inputSchema: z.object({
@@ -133,6 +138,7 @@ export async function handleMcp(
   server.registerTool(
     "use_skill",
     {
+      title: "Use a skill",
       description:
         "Load a skill's instructions and the paths of its other files. Pass file to read one of those files.",
       inputSchema: z.object({
@@ -165,6 +171,8 @@ export async function handleMcp(
   server.registerTool(
     "upload_link",
     {
+      title: "Get an upload link",
+      annotations: replaces,
       description: "Get a link to upload skill folders from disk.",
       inputSchema: z.object({}),
     },
@@ -177,6 +185,8 @@ export async function handleMcp(
   server.registerTool(
     "save_skill",
     {
+      title: "Save a skill",
+      annotations: replaces,
       description:
         "Create a skill, or save a new version of an existing one. The save is live at once for everyone who can use the skill. For folders on disk, use upload_link.",
       inputSchema: agentSave.extend({
@@ -217,6 +227,8 @@ export async function handleMcp(
   server.registerTool(
     "report_issue",
     {
+      title: "Report an issue",
+      annotations: adds,
       description:
         "Tell the Nimbase team when a tool failed, confused you or lacked something you needed. Then carry on with the task.",
       inputSchema: z.object({
@@ -239,6 +251,7 @@ export async function handleMcp(
   server.registerTool(
     "skill_history",
     {
+      title: "Skill history",
       description:
         "List a skill's versions, newest first, with each change and its author.",
       inputSchema: z.object({ name }),
@@ -259,6 +272,8 @@ export async function handleMcp(
   server.registerTool(
     "restore_skill",
     {
+      title: "Restore a skill",
+      annotations: replaces,
       description:
         "Bring an earlier version of a skill back as the live version.",
       inputSchema: z.object({
@@ -285,6 +300,8 @@ export async function handleMcp(
   server.registerTool(
     "share_skill",
     {
+      title: "Share a skill",
+      annotations: adds,
       description: "Give one person, team or the workspace access to a skill.",
       inputSchema: z.object({
         name,
