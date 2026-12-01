@@ -5,6 +5,13 @@ export function inviteMessage(
   workspace: string,
   token: string,
 ) {
+  const clean = (value: string) =>
+    value
+      .replace(/[\s\p{Cc}]+/gu, " ")
+      .trim()
+      .slice(0, 60);
+  inviter = clean(inviter);
+  workspace = clean(workspace);
   const link = new URL("/join/" + token, env.APP_URL).href;
   const line = inviter + " invited you to join " + workspace + " on Nimbase.";
   const expiry = "This link works once and expires in 7 days.";

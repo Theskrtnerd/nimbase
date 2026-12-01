@@ -49,10 +49,11 @@ export const skillDetail = summary.extend({
   message: z.string(),
   files: z.array(file),
 });
-export const createWorkspace = z.object({
+export const named = z.object({
   name: z.string("Add a name.").trim().min(1, "Add a name."),
 });
-export const workspace = createWorkspace.extend({
+export const createWorkspace = named.extend({ name: named.shape.name.max(60) });
+export const workspace = named.extend({
   id: z.string(),
   role: z.enum(["admin", "member"]),
 });
@@ -96,11 +97,11 @@ export const replaceGrants = z.object({
     z.object({ kind: subject, id: z.string().optional(), level }),
   ),
 });
-export const changeTeam = createWorkspace
+export const changeTeam = named
   .partial()
   .extend({ memberIds: z.array(z.string()).optional() });
 export const teams = z.array(
-  createWorkspace.extend({
+  named.extend({
     id: z.string(),
     members: z.array(z.object({ id: z.string(), name: z.string() })),
   }),
@@ -119,7 +120,10 @@ export const invites = z.object({
 export const inviteResult = invites.extend({ unsent: z.array(z.string()) });
 export const invitePreview = z.object({ workspace: z.string() });
 export const skillAccess = z.object({
-  link: z.string().nullable().optional(),
+  link: z
+    .union([z.string(), z.literal(true)])
+    .nullable()
+    .optional(),
   level,
   canChangeAccess: z.boolean(),
   canDelete: z.boolean(),

@@ -160,7 +160,7 @@ export function SessionGate({
         >
           <div className="grid gap-2">
             <label htmlFor="workspace-name">Workspace name</label>
-            <Input id="workspace-name" required name="name" />
+            <Input id="workspace-name" maxLength={60} required name="name" />
           </div>
           <Button disabled={busy} variant="primary" type="submit">
             Create

@@ -37,6 +37,7 @@ export function Settings() {
         <label className="grid w-full gap-2">
           Workspace name
           <Input
+            maxLength={60}
             value={name}
             readOnly={ws.role !== "admin"}
             disabled={busy}

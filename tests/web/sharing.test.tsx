@@ -576,7 +576,7 @@ test("opens a use-only stack from the sidebar", async () => {
 test.each([
   [true, null, false, "Only you"],
   [false, null, false, "Not shared"],
-  [false, "token", false, "Anyone with the link"],
+  [false, true, false, "Anyone with the link"],
   [true, "token", true, "Anyone with the link"],
 ] as const)(
   "shows the skill audience for owner=%s link=%s grant=%s",

@@ -48,14 +48,16 @@ export async function access(
   const owner = sql<boolean>`${resource.createdBy} = ${a.userId}`;
   const matching = (
     g: typeof skillGrant | typeof stackGrant,
-  ) => sql`(${g.kind} = 'workspace' or (${g.kind}='user' and ${g.subjectId}=${a.userId}) or
-  (${g.kind}='team' and ${g.subjectId} in (select ${teamMember.teamId} from ${teamMember} where ${teamMember.userId}=${a.userId})))`;
+    subject: string | typeof stack.createdBy = a.userId,
+  ) => sql`(${g.kind} = 'workspace' or (${g.kind}='user' and ${g.subjectId}=${subject}) or
+  (${g.kind}='team' and ${g.subjectId} in (select ${teamMember.teamId} from ${teamMember} where ${teamMember.userId}=${subject})))`;
+  const creatorCanEdit = sql`exists(select 1 from ${membership} where ${membership.userId}=${stack.createdBy} and ${membership.workspaceId}=${skill.workspaceId} and
+    (${membership.role}='admin' or ${skill.createdBy}=${stack.createdBy} or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${skillGrant.level}='edit' and ${matching(skillGrant, stack.createdBy)})))`;
   const grants =
     resource === stack
       ? sql`select ${stackGrant.level} from ${stackGrant} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant)}`
       : sql`select ${skillGrant.level} from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant)}
-    union all select ${stackGrant.level} from ${stackGrant} join ${stackSkill} on ${stackSkill.stackId}=${stackGrant.stackId} where ${stackSkill.skillId}=${skill.id} and ${matching(stackGrant)}
-    union all select 'edit' from ${stackSkill} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${stack.createdBy}=${a.userId}`;
+    union all select ${stackGrant.level} from ${stackGrant} join ${stackSkill} on ${stackSkill.stackId}=${stackGrant.stackId} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${creatorCanEdit} and ${matching(stackGrant)}`;
   const matches = sql`from (${grants}) as matched(level)`;
   const canDelete = sql<boolean>`(${owner} or ${member.role === "admin"})`;
   const level = sql<
@@ -125,6 +127,7 @@ function document(
 const header = /^---\r?\n([\s\S]*?)^---\r?$(?:\n|$)/m;
 function validate(name: string, files: File[]) {
   if (files.length > 50) throw new SkillError(400, "Use at most 50 files.");
+  let total = 0;
   const paths = new Set<string>();
   for (const { path, content } of files) {
     if (
@@ -145,7 +148,11 @@ function validate(name: string, files: File[]) {
       )
     )
       throw new SkillError(400, "Use UTF-8 text without null characters.");
-    if (Buffer.byteLength(content) > 1024 * 1024)
+    const size = Buffer.byteLength(content);
+    total += size;
+    if (total > 4 * 1024 * 1024)
+      throw new SkillError(413, "Keep each version within 4 MB.");
+    if (size > 1024 * 1024)
       throw new SkillError(400, "Keep each file within 1 MB.");
   }
 
@@ -159,6 +166,8 @@ export function skillMetadata(files: File[]) {
   const match = content && header.exec(content);
   if (!match || match.index !== 0)
     throw new SkillError(400, "Start SKILL.md with YAML front matter.");
+  if (Buffer.byteLength(match[1]) > 8192)
+    throw new SkillError(400, "Keep front matter within 8 KB.");
   let metadata: unknown;
   try {
     metadata = parse(match[1]);

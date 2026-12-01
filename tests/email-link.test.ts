@@ -24,42 +24,44 @@ function setup(sender: Sender | null, ip: string) {
   return { app, auth, post, requestLink };
 }
 
-test.each(["/", "/join/invite", "/login?client_id=fern&sig=a%2Bb"])(
-  "sends a one-use link returning to %s",
-  async (callbackURL) => {
-    const sender = vi.fn<Sender>();
-    const { app, requestLink } = setup(sender, "192.0.2.1");
-    const email = "reed@vale.example";
-    expect(await (await app.request("/api/session")).json()).toMatchObject({
-      emailLink: "email",
-    });
-    expect(await (await requestLink(email, callbackURL)).json()).toEqual({
-      status: true,
-    });
-    const [message] = sender.mock.calls[0];
-    const [action, url, expiry] = message.text.split("\n");
-    expect(message).toMatchObject({
-      to: [email],
-      subject: "Your Nimbase sign-in link",
-    });
-    expect(action).toBe("Sign in to Nimbase");
-    expect(expiry).toBe(
-      "This link works once and expires in 10 minutes. If you did not ask for it, ignore this email.",
-    );
-    expect(message.html).toContain(action);
-    expect(message.html).toContain(expiry);
-    expect(message.html.match(/<a /g)).toHaveLength(1);
-    const used = await app.request(url);
-    expect(used.headers.get("location")).toBe(origin + callbackURL);
-    const cookie = used.headers.get("set-cookie")!.split(";")[0];
-    expect(
-      await (await app.request("/api/session", { headers: { cookie } })).json(),
-    ).toMatchObject({ user: { email, name: "reed" } });
-    expect((await app.request(url)).headers.get("location")).toBe(
-      origin + "/?error=INVALID_TOKEN",
-    );
-  },
-);
+test.each([
+  ["/", "192.0.2.11"],
+  ["/join/invite", "192.0.2.12"],
+  ["/login?client_id=fern&sig=a%2Bb", "192.0.2.13"],
+])("sends a one-use link returning to %s", async (callbackURL, ip) => {
+  const sender = vi.fn<Sender>();
+  const { app, requestLink } = setup(sender, ip);
+  const email = "reed@vale.example";
+  expect(await (await app.request("/api/session")).json()).toMatchObject({
+    emailLink: "email",
+  });
+  expect(await (await requestLink(email, callbackURL)).json()).toEqual({
+    status: true,
+  });
+  const [message] = sender.mock.calls[0];
+  const [action, url, expiry] = message.text.split("\n");
+  expect(message).toMatchObject({
+    to: [email],
+    subject: "Your Nimbase sign-in link",
+  });
+  expect(action).toBe("Sign in to Nimbase");
+  expect(expiry).toBe(
+    "This link works once and expires in 10 minutes. If you did not ask for it, ignore this email.",
+  );
+  expect(message.html).toContain(action);
+  expect(message.html).toContain(expiry);
+  expect(message.html.match(/<a /g)).toHaveLength(1);
+  const headers = { "x-forwarded-for": ip };
+  const used = await app.request(url, { headers });
+  expect(used.headers.get("location")).toBe(origin + callbackURL);
+  const cookie = used.headers.get("set-cookie")!.split(";")[0];
+  expect(
+    await (await app.request("/api/session", { headers: { cookie } })).json(),
+  ).toMatchObject({ user: { email, name: "reed" } });
+  expect((await app.request(url, { headers })).headers.get("location")).toBe(
+    origin + "/?error=INVALID_TOKEN",
+  );
+});
 test("logs the link, expires it after ten minutes and limits delivery per client", async () => {
   const { app, requestLink } = setup(null, "192.0.2.2");
   const log = vi.spyOn(console, "info").mockImplementation(() => {});

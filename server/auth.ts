@@ -139,7 +139,6 @@ export function createAuth(
       storage: "database",
       customRules: {
         "/sign-in/magic-link": { window: 600, max: 5 },
-        "/**/*": false,
       },
     },
     baseURL: config.APP_URL,

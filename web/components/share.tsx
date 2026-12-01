@@ -217,7 +217,7 @@ export function Share({
           </p>
         )}
         <DialogFooter className="justify-end">
-          {resource === "skills" && access.link && (
+          {resource === "skills" && typeof access.link === "string" && (
             <Button
               className="mr-auto"
               onClick={() =>

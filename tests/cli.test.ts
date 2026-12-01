@@ -1,3 +1,4 @@
+import { login } from "../cli/auth.js";
 import { expect, test, vi } from "vitest";
 import { run } from "../cli/run.js";
 import { app, person, db } from "./app.js";
@@ -212,3 +213,25 @@ test("signs in, compares, syncs and publishes skill folders", async () => {
     await fs.rm(home, { recursive: true, force: true });
   }
 }, 30000);
+
+test.each([
+  "authorization_endpoint",
+  "registration_endpoint",
+  "token_endpoint",
+])("rejects foreign %s before registration", async (key) => {
+  const address = "http://localhost:5173";
+  const send = vi.fn(async () =>
+    Response.json({
+      authorization_endpoint: address + "/authorize",
+      registration_endpoint: address + "/register",
+      token_endpoint: address + "/token",
+      [key]: "https://foreign.example/endpoint",
+    }),
+  );
+  const open = vi.fn();
+  await expect(login(address, send, open, vi.fn())).rejects.toThrow(
+    "Invalid sign-in endpoint.",
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+});

@@ -120,9 +120,14 @@ function unpack(tar: Buffer) {
       path.split("/").includes(".git")
     )
       continue;
-    if (!isUtf8(data) || data.includes(0))
+    if (!isUtf8(data) || data.includes(0)) {
       skipped.push(path.replace(/[\r\n]/g, " "));
-    else files.push({ path, content: data.toString() });
+      continue;
+    }
+    if (size > 1024 * 1024)
+      throw new SkillError(400, "Keep each file within 1 MB.");
+    if (files.length >= 50) throw new SkillError(400, "Use at most 50 files.");
+    files.push({ path, content: data.toString() });
   }
   return { files, skipped };
 }
@@ -143,9 +148,12 @@ async function archive(request: Request) {
   }
   try {
     return unpack(
-      gunzipSync(Buffer.concat(chunks), { maxOutputLength: 64 * 1024 * 1024 }),
+      gunzipSync(Buffer.concat(chunks), { maxOutputLength: 16 * 1024 * 1024 }),
     );
-  } catch {
+  } catch (e) {
+    if (e instanceof SkillError) throw e;
+    if (e instanceof Error && "code" in e && e.code === "ERR_BUFFER_TOO_LARGE")
+      throw new SkillError(413, "Keep the unpacked archive within 16 MB.");
     invalid();
   }
 }

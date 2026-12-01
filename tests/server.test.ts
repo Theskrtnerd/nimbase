@@ -1,3 +1,5 @@
+import { inviteMessage } from "../server/email.js";
+import { agentName } from "../server/mcp/routes.js";
 import { gzipSync } from "node:zlib";
 import { unzipSync, strFromU8 } from "fflate";
 import { betterAuth } from "better-auth";
@@ -576,8 +578,21 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     [".git/HEAD", "ref: refs/heads/main"],
     ["pax", "21 path=./notes/info\n", "x"],
     ["short", "Notes"],
-    ["assets/logo.png", "\0"],
+    ["assets/logo.png", "\0".repeat(1024 * 1024 + 1)],
   ];
+  const large = "x".repeat(1024 * 1024);
+  expect(
+    (
+      await post([
+        ...entries,
+        ...Array.from({ length: 4 }, (_, i): [string, string] => [
+          String(i),
+          large,
+        ]),
+      ])
+    ).status,
+  ).toBe(413);
+  expect((await post([["file", large.repeat(16)]])).status).toBe(413);
   const uploaded = await post(entries);
   expect(uploaded.status).toBe(200);
   expect(await uploaded.text()).toBe(
@@ -600,6 +615,9 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   });
   for (const [archive, message] of [
     [[], "SKILL.md"],
+    [[["SKILL.md", "x".repeat(1024 * 1024 + 1)]], "each file"],
+    [Array.from({ length: 51 }, (_, i) => [String(i), ""]), "50 files"],
+    [[["SKILL.md", "---\n" + "é".repeat(4097) + "\n---\n"]], "8 KB"],
     [[["SKILL.md", doc.replace("name: folder", "name: BAD")]], "lowercase"],
   ] as [typeof entries, string][]) {
     const response = await post(archive);
@@ -985,6 +1003,23 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   });
   const stackGrants = (grants: unknown[]) =>
     creator.request(stackPath + "/access", "PUT", { grants });
+  const restricted = "skills/restricted";
+  await admin.request(restricted + "/access", "PUT", {
+    grants: [{ kind: "user", id: creator.userId, level: "edit" }],
+  });
+  await updateStack(["restricted"]);
+  await stackGrants([{ ...direct, level: "edit" }]);
+  expect((await reader.request(restricted)).status).toBe(200);
+  await admin.request(restricted + "/access", "PUT", { grants: [] });
+  for (const member of [reader, creator]) {
+    expect((await member.request(restricted)).status).toBe(404);
+    expect((await member.request(restricted, "PUT", draft)).status).toBe(404);
+    expect(await (await member.request(stackPath)).json()).toMatchObject({
+      skills: [],
+    });
+  }
+  expect((await admin.request(restricted)).status).toBe(200);
+  await updateStack(["guide", "extra"]);
   await stackGrants([{ ...group, level: "use" }]);
   expect(await (await reader.request("stacks")).json()).toMatchObject([
     { level: "use", skillCount: 2 },
@@ -1121,6 +1156,10 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   );
   expect(await (await creator.request(extra)).json()).toMatchObject({
     sharedWith: { link: true },
+  });
+  await stackGrants([{ ...direct, level: "use" }]);
+  expect(await (await reader.request(extra + "/access")).json()).toMatchObject({
+    link: true,
   });
   const publicPath = "/api/public/skills/" + linked;
   const published = await (
@@ -1379,4 +1418,91 @@ test("limits CLI bearer access and checks folder versions", async () => {
   expect(await (await owner.request("agents")).json()).toContainEqual(
     expect.objectContaining({ name: "Nimbase CLI" }),
   );
+});
+
+test("bounds connector labels and invite names", () => {
+  expect(agentName(null)).toBe("Unknown client");
+  expect(agentName(" (label)")).toBe("Unknown client");
+  expect(agentName("a".repeat(101))).toHaveLength(100);
+  const message = inviteMessage(
+    "a@vale.example",
+    "A\n\u0001 B",
+    "C".repeat(61),
+    "token",
+  );
+  expect(message.subject).toBe(
+    "A B invited you to " + "C".repeat(60) + " on Nimbase",
+  );
+  expect(message.text).toContain(
+    "A B invited you to join " + "C".repeat(60) + " on Nimbase",
+  );
+});
+
+test("applies the registration plugin limit", async () => {
+  for (let i = 0; i < 6; i++) {
+    const res = await app.request("/api/auth/oauth2/register", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "192.0.2.91",
+      },
+      body: JSON.stringify({
+        redirect_uris: ["http://127.0.0.1/callback"],
+        token_endpoint_auth_method: "none",
+      }),
+    });
+    expect(res.status).toBe(i === 5 ? 429 : 201);
+  }
+});
+
+test("bounds request bodies, workspace names and outstanding invitations", async () => {
+  for (const [path, size] of [
+    ["/mcp", 65536],
+    ["/api/auth/oauth2/register", 65536],
+    ["/api/workspaces", 4194304],
+  ] as const) {
+    const res = await app.request(path, {
+      method: "POST",
+      body: "x".repeat(size + 1),
+    });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ message: "Request body too large." });
+  }
+  const owner = await person("Reed", "bound@vale.example");
+  const create = (name: string) =>
+    owner.request("workspaces", "POST", { name });
+  expect((await create("a".repeat(61))).status).toBe(400);
+  expect(
+    (
+      await app.request("/api/workspaces", {
+        method: "POST",
+        headers: { cookie: owner.cookie, origin: "https://sibling.example" },
+        body: JSON.stringify({ name: "Reeds" }),
+      })
+    ).status,
+  ).toBe(403);
+  const ws = await (await create("Reeds")).json();
+  expect(
+    (await owner.request("workspace", "PATCH", { name: "a".repeat(61) }))
+      .status,
+  ).toBe(400);
+  const pending = await db.client
+    .insert(inviteTable)
+    .values(
+      Array.from({ length: 100 }, (_, i) => ({
+        email: i + "@vale.example",
+        workspaceId: ws.id,
+        invitedBy: owner.userId,
+        token: randomBytes(16).toString("hex"),
+        expiresAt: new Date(Date.now() + 60000),
+      })),
+    )
+    .returning();
+  expect(
+    (await owner.request("invites", "POST", { emails: ["new@vale.example"] }))
+      .status,
+  ).toBe(400);
+  expect(
+    (await owner.request("invites/" + pending[0].id + "/send", "POST")).status,
+  ).toBe(200);
 });

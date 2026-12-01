@@ -3,6 +3,7 @@ import { env } from "./env.js";
 import { inviteMessage, sendEmail, type Sender } from "./email.js";
 import { randomBytes } from "node:crypto";
 import { zipSync, strToU8 } from "fflate";
+import { bodyLimit } from "hono/body-limit";
 import { Hono, type Context } from "hono";
 import { connector, connectorRoutes } from "./mcp/routes.js";
 import {
@@ -19,7 +20,7 @@ import {
   skillGrant,
   skill,
 } from "./db/schema.js";
-import { gt, and, inArray, desc, eq, max, sql } from "drizzle-orm";
+import { gt, and, inArray, desc, eq, max, count, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Health } from "../shared/health.js";
 import * as api from "../shared/skills.js";
@@ -58,7 +59,13 @@ export function createApp(
 ) {
   const auth = authentication ?? createAuth(database, undefined, sender);
   const db: Db = database.client;
-  const app = new Hono<{ Variables: { userId: string; access: Access } }>();
+  const app = new Hono<{
+    Variables: {
+      userId: string;
+      access: Access;
+      connector: Awaited<ReturnType<typeof connector>>;
+    };
+  }>();
   async function currentWorkspace(userId: string) {
     const [row] = await db
       .select({ id: workspace.id, name: workspace.name, role: membership.role })
@@ -74,6 +81,28 @@ export function createApp(
       return c.json({ message: error.issues[0].message }, 400);
     console.error(error);
     return c.json({ message: "Server error." }, 500);
+  });
+  const limitBody = (maxSize: number) =>
+    bodyLimit({
+      maxSize,
+      onError: (c) => c.json({ message: "Request body too large." }, 413),
+    });
+  const smallBody = limitBody(64 * 1024);
+  const largeBody = limitBody(4 * 1024 * 1024);
+  app.use("/api/*", (c, next) => {
+    if (c.req.path.startsWith("/api/uploads/")) return next();
+    return (/^\/api\/auth(?:\/|$)/.test(c.req.path) ? smallBody : largeBody)(
+      c,
+      next,
+    );
+  });
+  app.use("/mcp/*", async (c, next) => {
+    const identity =
+      c.req.path === "/mcp"
+        ? await connector(database, auth, c.req.raw.headers)
+        : null;
+    c.set("connector", identity);
+    return (identity ? largeBody : smallBody)(c, next);
   });
   app.use("/api/*", async (c, next) => {
     if (!/^Bearer /i.test(c.req.header("authorization") ?? "")) return next();
@@ -168,7 +197,16 @@ export function createApp(
   );
   app.use("/api/*", async (c, next) => {
     const login = await auth.api.getSession({ headers: c.req.raw.headers });
-    const uid = login?.user.id ?? c.get("userId");
+    const origin = c.req.header("origin");
+    if (
+      c.req.method !== "GET" &&
+      c.req.method !== "HEAD" &&
+      !c.get("userId") &&
+      origin !== undefined &&
+      origin !== new URL(auth.options.baseURL).origin
+    )
+      throw new SkillError(403, "Invalid origin.");
+    const uid = c.get("userId") ?? login?.user.id;
     if (!uid) return c.json({ message: "Sign in first." }, 401);
     c.set("userId", uid);
     await next();
@@ -439,6 +477,15 @@ export function createApp(
           recipients.push(row);
         }
       }
+      const pending = await tx.$count(
+        invite,
+        and(
+          eq(invite.workspaceId, workspaceId),
+          gt(invite.expiresAt, new Date()),
+        ),
+      );
+      if (pending > 100)
+        throw new SkillError(400, "Use at most 100 pending invites.");
       const [by] = await tx
         .select({ name: user.name })
         .from(user)
@@ -566,7 +613,7 @@ export function createApp(
     c.json(
       await db.transaction(async (tx) => {
         const { workspaceId } = await memberContext(tx, c.get("userId"), true);
-        const { name } = await body(c, api.createWorkspace);
+        const { name } = await body(c, api.named);
         const [row] = await tx
           .insert(team)
           .values({ workspaceId, name })
@@ -809,7 +856,13 @@ export function createApp(
                   ...(resource === skill
                     ? (
                         await tx
-                          .select({ link: skill.link })
+                          .select({
+                            link: permission.canChangeAccess
+                              ? skill.link
+                              : sql<
+                                  true | null
+                                >`case when ${skill.link} is not null then true end`,
+                          })
                           .from(skill)
                           .where(eq(skill.id, id))
                       )[0]
@@ -894,12 +947,18 @@ export function createApp(
       await db.transaction(
         async (tx) => {
           const p = await access(tx, c.get("access"), stack);
+          const visible = await access(tx, c.get("access"));
+          const visibleCount = tx
+            .select({ total: count() })
+            .from(stackSkill)
+            .innerJoin(skill, eq(skill.id, stackSkill.skillId))
+            .where(and(eq(stackSkill.stackId, stack.id), visible.scope));
           return tx
             .select({
               name: stack.name,
               description: stack.description,
               level: p.fields.access,
-              skillCount: sql<number>`(select count(*)::int from ${stackSkill} where ${stackSkill.stackId}=${stack.id})`,
+              skillCount: sql<number>`(${visibleCount})`.mapWith(Number),
             })
             .from(stack)
             .where(p.scope)
@@ -994,7 +1053,7 @@ export function createApp(
         ...row,
         level: p.level,
         canDelete: p.canDelete,
-        skills: names.map((s) => summaries.get(s.name)!),
+        skills: names.flatMap((s) => summaries.get(s.name) ?? []),
       };
     });
     return result ? c.json(result) : c.body(null, 204);

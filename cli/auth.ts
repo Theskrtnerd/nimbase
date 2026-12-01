@@ -50,6 +50,19 @@ export async function login(
   const metadata = await json(
     await send(address + "/.well-known/oauth-authorization-server/api/auth"),
   );
+  for (const endpoint of [
+    metadata.authorization_endpoint,
+    metadata.registration_endpoint,
+    metadata.token_endpoint,
+  ]) {
+    const url = URL.parse(endpoint);
+    if (
+      !url ||
+      !["http:", "https:"].includes(url.protocol) ||
+      url.origin !== new URL(address).origin
+    )
+      throw new Error("Invalid sign-in endpoint.");
+  }
   const state = randomBytes(32).toString("base64url"),
     verifier = randomBytes(48).toString("base64url");
   let accept!: (code: string) => void;

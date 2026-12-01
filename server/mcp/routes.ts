@@ -7,8 +7,16 @@ import type { Database } from "../db/client.js";
 import { agentConnection, oauthClient } from "../db/schema.js";
 import { SkillError } from "../skills.js";
 import { handleMcp } from "./server.js";
-function agentName(name: string | null) {
-  return name?.replace(/\s*\([^()]*\)$/, "") || "Unknown client";
+export function agentName(name: string | null) {
+  let value = (name ?? "").slice(0, 100).trim();
+  const start = value.lastIndexOf("(");
+  if (
+    start >= 0 &&
+    value.endsWith(")") &&
+    value.indexOf(")", start) === value.length - 1
+  )
+    value = value.slice(0, start).trimEnd();
+  return value || "Unknown client";
 }
 export async function connector(
   database: Database,
@@ -41,7 +49,9 @@ export function connectorRoutes(
   auth: ReturnType<typeof createAuth>,
   currentWorkspace: (userId: string) => Promise<{ id: string } | null>,
 ) {
-  const app = new Hono();
+  const app = new Hono<{
+    Variables: { connector: Awaited<ReturnType<typeof connector>> };
+  }>();
   const db = database.client;
   async function pending(query: string, headers: Headers) {
     if (!(await verifyOAuthQueryParams(query, auth.options.secret)))
@@ -109,7 +119,7 @@ export function connectorRoutes(
   app.all("/mcp", async (c) => {
     if (c.req.header("origin") && c.req.header("origin") !== origin)
       return c.body(null, 403);
-    const identity = await connector(database, auth, c.req.raw.headers);
+    const identity = c.get("connector");
     if (!identity) {
       const challenge = [
         'Bearer resource_metadata="' +
