@@ -28,15 +28,15 @@ export function DiffBlock({
           <div
             key={i}
             className={cn(
-              "min-w-max px-3.5 whitespace-pre",
+              "flex px-3.5 whitespace-pre-wrap",
               type === "add" && "bg-success-wash text-success",
               type === "remove" && "bg-danger-wash text-danger",
             )}
           >
-            <span className="inline-block w-5">
+            <span className="w-5 shrink-0">
               {type === "add" ? "+" : type === "remove" ? "−" : " "}
             </span>
-            {text}
+            <span className="min-w-0 break-words">{text}</span>
           </div>
         ))}
       </div>

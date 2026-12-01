@@ -422,8 +422,8 @@ test("compares versions, undoes the live version and restores a selection", asyn
   expect(historyLayout.classList.contains("lg:flex-row")).toBe(true);
   expect(screen.getByText("Live")).toBeTruthy();
   expect(screen.getByText(/Fern's agent/)).toBeTruthy();
-  expect(screen.getByText("Before").textContent).toBe("−Before");
-  expect(screen.getByText("After").textContent).toBe("+After");
+  expect(screen.getByText("Before").parentElement?.textContent).toBe("−Before");
+  expect(screen.getByText("After").parentElement?.textContent).toBe("+After");
   const third = { ...first, number: 3, message: "Restore v1" };
   routes[path] = [third, second, first];
   routes[path + "/3"] = third;

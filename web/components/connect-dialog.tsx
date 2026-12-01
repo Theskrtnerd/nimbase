@@ -93,6 +93,7 @@ export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
             key={agent}
             command={commands[agent] ?? address}
             prompt={Boolean(commands[agent])}
+            wrap={Boolean(commands[agent])}
           />
           <p className="text-label text-ink-soft">
             {guidance[agent as keyof typeof guidance]}
