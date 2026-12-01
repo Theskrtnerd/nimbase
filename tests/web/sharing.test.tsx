@@ -146,7 +146,10 @@ test("sends invites and manages pending links", async () => {
   ).toBeTruthy();
   routes["POST invites"] = { ...list, unsent: [] };
   await user.click(await button("Send invites"));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await button("Sent")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), {
+    timeout: 3000,
+  });
   await user.click(await button("Expired"));
   await user.click(await screen.findByText("Copy link"));
   expect(await navigator.clipboard.readText()).toBe(

@@ -41,13 +41,15 @@ export function Invite({
   refresh: () => void;
 }) {
   const [emails, setEmails] = useState("");
+  const [sent, setSent] = useState(false);
   const action = useAction();
   function send() {
     return action.run(async () => {
       const { unsent } = await sendInvites(emails);
       refresh();
       if (unsent.length) throw new Error(deliveryError(unsent));
-      close();
+      setSent(true);
+      setTimeout(close, 1200);
     });
   }
   return (
@@ -63,10 +65,10 @@ export function Invite({
           <Button onClick={close}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={action.busy || !emails.trim()}
+            disabled={action.busy || sent || !emails.trim()}
             onClick={send}
           >
-            {action.busy ? "Sending…" : "Send invites"}
+            {action.busy ? "Sending…" : sent ? "Sent" : "Send invites"}
           </Button>
         </DialogFooter>
       </DialogContent>
