@@ -2,7 +2,7 @@ import { Welcome } from "./pages/welcome";
 import { Stacks, StackPage } from "./pages/stack";
 import { PageHeader } from "./components/page-header";
 import { lazy, Suspense } from "react";
-import { Routes, Route } from "react-router";
+import { Routes, Route, Navigate } from "react-router";
 import { AllSkills } from "./pages/all-skills";
 import { AppShell } from "./components/app-shell";
 
@@ -92,7 +92,10 @@ export function App() {
         <Route path="/login" element={<ResumeAuthorization />} />
         <Route element={<AppShell />}>
           <Route path="/" element={<AllSkills />} />
-          <Route path="/created" element={<AllSkills key="created" mine />} />
+          <Route
+            path="/created"
+            element={<Navigate replace to="/?owner=me" />}
+          />
           <Route
             path="/skills/:name/history?"
             element={
@@ -104,7 +107,10 @@ export function App() {
           <Route path="/stacks" element={<Stacks />} />
           <Route path="/stacks/:name" element={<StackPage />} />
           <Route path="*" element={<PageHeader>Page not found</PageHeader>} />
-          <Route path="/shared" element={<AllSkills key="shared" shared />} />
+          <Route
+            path="/shared"
+            element={<Navigate replace to="/?owner=shared" />}
+          />
           <Route path="/usage" element={<Usage />} />
           <Route path="/people" element={<People />} />
           <Route path="/integrations" element={<Integrations />} />

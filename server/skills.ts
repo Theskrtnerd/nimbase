@@ -97,12 +97,15 @@ function permissionPolicy(
   return {
     admin,
     reachesAgents,
+    stackNames: sql<
+      string[]
+    >`(select coalesce(json_agg(${stack.name} order by ${stack.name}),'[]') ${stacks})`,
     offStack: sql<
       string | null
     >`case when not ${reachesAgents} then (select ${stack.name} ${stacks} and not ${enabled} order by ${stack.name} limit 1) end`,
     scope,
     canDelete,
-    granted: sql`exists(select 1 ${matches})`,
+    sharedWithMe: sql<boolean>`(not (${owner}) and exists(select 1 ${matches}))`,
     fields: {
       access: level,
       createdByMe: owner,
@@ -271,10 +274,16 @@ const columns = {
   authorAgent: version.authorAgent,
   id: version.id,
 };
-function latest(db: Db, p: Policy, start?: string) {
+function latest(db: Db, p: Policy, start?: string, list = false) {
   return db
     .selectDistinctOn([skill.name], {
       ...columns,
+      ...(list
+        ? {
+            stacks: p.stackNames,
+            sharedWithMe: p.sharedWithMe,
+          }
+        : {}),
       skillId: skill.id,
       ...(start
         ? {
@@ -400,13 +409,13 @@ export async function skillSummaries(
   start = windowStart(30),
 ) {
   const p = await access(db, a);
-  const rows = await latest(db, p, start)
+  const rows = await latest(db, p, start, !agent)
     .where(
       and(
         p.scope,
         agent ? p.reachesAgents : undefined,
         names ? inArray(skill.name, names) : undefined,
-        shared ? and(sql`not (${p.fields.createdByMe})`, p.granted) : undefined,
+        shared ? p.sharedWithMe : undefined,
         mine ? eq(skill.createdBy, a.userId) : undefined,
       ),
     )

@@ -355,8 +355,8 @@ test("confirms before deleting a skill", async () => {
   );
 });
 test("shared list summarizes each audience", async () => {
-  open("/shared", {
-    "skills?shared=me": [
+  open("/", {
+    skills: [
       {
         ...detail,
         name: "private",
@@ -393,13 +393,11 @@ test("shared list summarizes each audience", async () => {
     "Anyone with the link",
   ])
     expect(screen.getByRole("cell", { name: text })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "New skill" })).toBeNull();
+  expect(screen.getByRole("button", { name: "New skill" })).toBeTruthy();
 });
 test("empty shared list", async () => {
-  open("/shared", { "skills?shared=me": [] });
-  expect(
-    await screen.findByText("Nothing has been shared with you yet."),
-  ).toBeTruthy();
+  open("/shared", { skills: [] });
+  expect(await screen.findByText("No skills yet.")).toBeTruthy();
 });
 test("compares versions, undoes the live version and restores a selection", async () => {
   const first = {
@@ -559,7 +557,7 @@ test("creates a stack, adds skills, shares it and deletes it", async () => {
   await screen.findByText("This removes the stack. Its skills stay.");
   routes.stacks = [];
   await user.click(await button("Delete"));
-  await screen.findByRole("heading", { name: "All skills" });
+  await screen.findByRole("heading", { name: "Skills" });
   expect(fetch).toHaveBeenCalledWith(
     "/api/stacks/bundle",
     expect.objectContaining({ method: "DELETE" }),

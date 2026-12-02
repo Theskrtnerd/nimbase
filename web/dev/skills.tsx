@@ -65,7 +65,7 @@ export default function Skills() {
   const navigate = useNavigate();
   return (
     <PreviewShell
-      title="All skills"
+      title="Skills"
       action={
         <Button
           variant="primary"

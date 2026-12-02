@@ -10,6 +10,7 @@ Where the product and the infrastructure stand.
 - Each skill lives in Nimbase or in a connected GitHub repo.
 - It works with coding agents and AI chat apps: Claude Code, Claude, ChatGPT, Codex, Cursor and any other MCP client.
 - A web app to browse, create, edit, share and see history.
+- The Skills page has search, ownership and stack filters, and sorting.
 - No desktop app.
 - The server makes no model calls. All AI work runs on the user's own agent.
 - Sign-in with GitHub, Google or a link sent by email. One email is one account across all three.

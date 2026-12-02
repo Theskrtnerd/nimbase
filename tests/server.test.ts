@@ -150,7 +150,12 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
   }
   expect(await db.client.select().from(skillVersion)).toHaveLength(2);
   expect(await (await callum.request("skills?created=me")).json()).toEqual([
-    expect.objectContaining({ name: "draft", version: 2 }),
+    expect.objectContaining({
+      name: "draft",
+      version: 2,
+      createdByMe: true,
+      stacks: [],
+    }),
   ]);
   const other = api.workspace.parse(
     await (
@@ -1079,6 +1084,13 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     canDelete: true,
     skills: [{ name: "guide" }, { name: "extra" }],
   });
+  expect(await (await creator.request("skills")).json()).toContainEqual(
+    expect.objectContaining({
+      name: "guide",
+      createdByMe: true,
+      stacks: ["ordered"],
+    }),
+  );
   const stackGrants = (grants: unknown[]) =>
     creator.request(stackPath + "/access", "PUT", { grants });
   const restricted = "skills/restricted";
@@ -1086,6 +1098,14 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     grants: [{ kind: "user", id: creator.userId, level: "edit" }],
   });
   await updateStack(["restricted"]);
+  expect(await (await creator.request("skills")).json()).toContainEqual(
+    expect.objectContaining({
+      name: "restricted",
+      createdByMe: false,
+      sharedWithMe: true,
+      stacks: ["ordered"],
+    }),
+  );
   await stackGrants([{ ...direct, level: "edit" }]);
   const stackList = async (member: typeof reader) =>
     (await member.request("stacks")).json();

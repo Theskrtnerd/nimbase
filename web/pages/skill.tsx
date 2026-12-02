@@ -53,7 +53,7 @@ function Detail({ name }: { name: string }) {
     <>
       <PageHeader>
         <Breadcrumb
-          parents={[{ href: "/", label: "All skills" }]}
+          parents={[{ href: "/", label: "Skills" }]}
           current={{ label: name, mono: true }}
         />
       </PageHeader>

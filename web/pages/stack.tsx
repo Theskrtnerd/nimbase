@@ -10,7 +10,8 @@ import {
   useOutletContext,
   useParams,
 } from "react-router";
-import { Ellipsis, Search } from "lucide-react";
+import { SearchField } from "../components/ui/search-field";
+import { Ellipsis } from "lucide-react";
 import { z } from "zod";
 import {
   description,
@@ -59,6 +60,10 @@ const status = z.object({
   sharedBy: z.string().nullish(),
 });
 export const stackList = z.array(status);
+export type StackContext = {
+  refresh: () => void;
+  stacks: z.infer<typeof stackList>;
+};
 function AgentSwitch({
   name,
   on,
@@ -459,19 +464,11 @@ function AddSkills({
           </p>
         ) : (
           <>
-            <div className="relative">
-              <Search
-                aria-hidden
-                className="text-ink-faint pointer-events-none absolute top-2 left-3 size-4"
-              />
-              <Input
-                className="w-full pl-9"
-                placeholder="Search skills"
-                aria-label="Search skills"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
+            <SearchField
+              placeholder="Search skills"
+              value={query}
+              change={setQuery}
+            />
             <div className="border-line-soft relative border-t">
               <div className="h-[min(372px,50dvh)] overflow-auto pr-4 [&>label:first-child]:border-t-0 [&>label:last-child]:mb-10">
                 {matches ? (
@@ -563,7 +560,7 @@ const stacksIndex = z.array(
 );
 export function Stacks() {
   const { data, error, setData } = useResource("stacks", stacksIndex);
-  const refresh = useOutletContext<() => void>();
+  const { refresh } = useOutletContext<StackContext>();
   const [creating, create] = useState(false);
   return (
     <>
@@ -683,7 +680,7 @@ function Detail({ name }: { name: string }) {
   const path = "stacks/" + encodeURIComponent(name),
     detail = useResource(path, stack),
     access = useResource(path + "/access", skillAccess);
-  const refresh = useOutletContext<() => void>();
+  const { refresh } = useOutletContext<StackContext>();
   const [dialog, setDialog] = useState("");
   const close = () => setDialog("");
   const navigate = useNavigate(),

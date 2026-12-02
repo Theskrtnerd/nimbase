@@ -39,7 +39,6 @@ import {
   Plug,
   Settings,
   UserRound,
-  UsersRound,
 } from "lucide-react";
 import {
   Sidebar,
@@ -51,11 +50,7 @@ import {
 import { IconButton } from "./ui/icon-button";
 import { Button } from "./ui/button";
 
-export const views = [
-  ["/", "All skills", LayoutGrid],
-  ["/created", "Created by me", UserRound],
-  ["/shared", "Shared with me", UsersRound],
-] as const;
+export const views = [["/", "Skills", LayoutGrid]] as const;
 export const workspace = [
   ["/people", "People", Contact],
   ["/usage", "Usage", ChartNoAxesColumn],
@@ -382,7 +377,9 @@ export function AppShell() {
         </Dialog>
       )}
       <main className="relative min-w-0 flex-1 overflow-auto">
-        <Outlet context={refreshStacks} />
+        <Outlet
+          context={{ refresh: refreshStacks, stacks: stacks.data ?? [] }}
+        />
       </main>
     </div>
   );

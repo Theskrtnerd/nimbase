@@ -38,7 +38,7 @@ export function SkillPage({
     <PreviewShell
       title={
         <Breadcrumb
-          parents={[{ href: "/preview/skills", label: "All skills" }]}
+          parents={[{ href: "/preview/skills", label: "Skills" }]}
           current={{ label: "code-review", mono: true }}
         />
       }

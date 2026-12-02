@@ -4,8 +4,10 @@ export function Select({
   value,
   onChange,
   options,
+  prefix,
   ...trigger
 }: {
+  prefix?: string;
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
@@ -16,6 +18,7 @@ export function Select({
   return (
     <Menu>
       <MenuTrigger {...trigger}>
+        {prefix && <span className="text-ink-faint">{prefix}</span>}
         {options.find((option) => option.value === value)?.label}
       </MenuTrigger>
       <MenuContent width="sm">

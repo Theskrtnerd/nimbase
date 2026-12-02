@@ -28,22 +28,28 @@ export function UsesHeader({
   direction,
   change,
   label = "30d uses",
+  natural = -1,
+  align = "right",
 }: {
   direction: number;
   change: (direction: number) => void;
   label?: string;
+  natural?: number;
+  align?: "left" | "right";
 }) {
   return (
     <TableHead
-      className="text-right whitespace-nowrap"
+      className={
+        align === "right" ? "text-right whitespace-nowrap" : "whitespace-nowrap"
+      }
       aria-sort={
         direction < 0 ? "descending" : direction > 0 ? "ascending" : "none"
       }
     >
       <Button
         variant="bare"
-        className="text-caption text-ink-faint hover:text-ink inline h-auto px-0 hover:bg-transparent"
-        onClick={() => change(direction === -1 ? 1 : -1)}
+        className={`text-caption h-auto px-0 hover:bg-transparent ${direction ? "text-ink" : "text-ink-faint"}`}
+        onClick={() => change(direction ? -direction : natural)}
       >
         {label}
         {direction === 0 ? "" : direction < 0 ? " ↓" : " ↑"}

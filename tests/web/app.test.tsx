@@ -9,7 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { useLocation, MemoryRouter } from "react-router";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -26,7 +26,7 @@ test("sidebar follows navigation and reopens on the current page", async () => {
   );
   expect(
     (await screen.findByRole("link", { current: "page" })).textContent,
-  ).toBe("All skills");
+  ).toBe("Skills");
   await user.click(screen.getByRole("link", { name: "People" }));
   expect(
     await screen.findByRole("cell", { name: "Callum Fraser (you)" }),
@@ -141,10 +141,15 @@ function serve(
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
-async function open(path = "/") {
+function Location() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="location">{pathname + search}</output>;
+}
+async function open(path = "/", location = false) {
   const { App } = await import("../../web/app");
   render(
     <MemoryRouter initialEntries={[path]}>
+      {location && <Location />}
       <App />
     </MemoryRouter>,
   );
@@ -495,7 +500,7 @@ test.each([false, true])(
       await user.click(screen.getByRole("button", { name: "Continue" }));
     }
     await screen.findByRole("heading", {
-      name: partial ? "People" : "All skills",
+      name: partial ? "People" : "Skills",
     });
   },
 );
@@ -505,7 +510,7 @@ test("members skip agent setup directly to all skills", async () => {
   await screen.findByRole("heading", { name: "Connect your agent" });
   expect(screen.queryByLabelText("Setup steps")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Skip" }));
-  await screen.findByRole("heading", { name: "All skills" });
+  await screen.findByRole("heading", { name: "Skills" });
 });
 test("workspace creation resumes agent sign-in", async () => {
   const replace = vi.fn();
@@ -867,8 +872,103 @@ test("sorts the skills table by uses", async () => {
     { ...detail, name: "ash", uses: 3 },
   ]);
   const user = await open();
-  await user.click(await screen.findByRole("button", { name: "30d uses" }));
+  await screen.findByRole("button", { name: "30d uses ↓" });
   expect(within(screen.getAllByRole("row")[1]).getByText("ash")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /30d uses/ }));
   expect(within(screen.getAllByRole("row")[1]).getByText("elm")).toBeTruthy();
+});
+
+const listRows = [
+  {
+    ...detail,
+    name: "elm",
+    description: "Prepare release",
+    uses: 1,
+    createdByMe: true,
+    stacks: ["forest"],
+    createdAt: "2025-01-01T00:00:00Z",
+  },
+  {
+    ...detail,
+    name: "ash",
+    description: "Draft notes",
+    uses: 5,
+    createdByMe: false,
+    sharedWithMe: true,
+    stacks: ["garden"],
+    createdAt: "2025-01-02T00:00:00Z",
+  },
+];
+test.each([
+  ["/created", "me", "elm"],
+  ["/shared", "shared", "ash"],
+])("redirects %s to its ownership filter", async (path, owner, name) => {
+  serve(session, listRows);
+  await open(path, true);
+  await screen.findByRole("link", { name });
+  expect(screen.getByTestId("location").textContent).toBe("/?owner=" + owner);
+  expect(screen.getByText("1 of 2")).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: "Skills" })).toHaveLength(1);
+  expect(
+    screen.queryByRole("link", { name: /Created by me|Shared with me/ }),
+  ).toBeNull();
+});
+test("links search and filters and keeps sort controls in sync", async () => {
+  const fetch = serve(session, listRows);
+  const fallback = fetch.getMockImplementation()!;
+  fetch.mockImplementation((path, options) =>
+    path === "/api/stacks"
+      ? Promise.resolve(
+          Response.json([
+            { name: "forest", on: true },
+            { name: "garden", on: false },
+          ]),
+        )
+      : fallback(path, options),
+  );
+  const user = await open("/?owner=me&stack=forest&q=ELM+release", true);
+  await screen.findByText("1 of 2");
+  const search = screen.getByRole("textbox", {
+    name: "Search by name or what it does",
+  });
+  expect((search as HTMLInputElement).value).toBe("ELM release");
+  expect(screen.getByRole("link", { name: "elm" })).toBeTruthy();
+  await user.type(search, " missing");
+  expect(
+    screen.getByRole("cell", { name: /No skills in forest match/ }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByTestId("location").textContent).toBe("/");
+  expect(screen.getByText("2 skills")).toBeTruthy();
+  await user.type(search, "NOTES");
+  expect(screen.getByText("1 of 2")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "ash" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Clear search" }));
+  await user.click(screen.getByRole("button", { name: "Stack" }));
+  expect(screen.getByText("On for your agents")).toBeTruthy();
+  expect(screen.getByText("Off")).toBeTruthy();
+  expect(
+    screen.getByRole("menuitemcheckbox", { name: "All stacks" }),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("menuitemcheckbox", { name: "forest" }));
+  expect(screen.queryByRole("link", { name: "ash" })).toBeNull();
+  await user.click(
+    within(screen.getByLabelText("Ownership")).getByText("Shared with me"),
+  );
+  expect(screen.getByText("No skills match these filters")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Sort" }));
+  await user.click(
+    screen.getByRole("menuitemcheckbox", { name: "Last change" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByTestId("location").textContent).toBe("/?sort=changed");
+  expect(within(screen.getAllByRole("row")[1]).getByText("ash")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Last change ↓" }));
+  expect(within(screen.getAllByRole("row")[1]).getByText("elm")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Name" }));
+  expect(screen.getByLabelText("Sort").textContent).toContain("Name");
+  expect(screen.getByRole("button", { name: "Name ↑" })).toBeTruthy();
+  expect(
+    fetch.mock.calls.filter(([path]) => path === "/api/skills"),
+  ).toHaveLength(1);
 });

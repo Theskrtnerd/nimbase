@@ -15,7 +15,7 @@ import { ClaudeLogo, CursorLogo, OpenAILogo } from "../components/agent-logos";
 export function PreviewShell({
   title,
   action,
-  active = "All skills",
+  active = "Skills",
   children,
 }: {
   title: ReactNode;

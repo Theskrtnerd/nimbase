@@ -35,6 +35,8 @@ export const repoSyncReport = z.object({
 export const summary = z.object({
   uses: z.number().optional(),
   lastUsed: z.string().nullable().optional(),
+  stacks: z.array(z.string()).optional(),
+  sharedWithMe: z.boolean().optional(),
   offStack: z.string().nullable().optional(),
   reachesAgents: z.boolean().optional(),
   source: z
