@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { parseArgs } from "node:util";
@@ -106,12 +106,58 @@ async function run(
     trace,
   };
 }
+type Run = Awaited<ReturnType<typeof run>>;
+type Pair = Pick<Run, "case" | "agent" | "result">;
+const pairKey = (id: number, agent: Agent) => id + "/" + agent;
+export function onlyFailed(rows: Pair[]) {
+  return new Set(
+    rows
+      .filter((r) => r.result !== "pass")
+      .map((r) => pairKey(r.case, r.agent)),
+  );
+}
+export function aggregate(runs: Run[]) {
+  const groups = new Map<string, Run[]>();
+  for (const r of runs) {
+    const key = pairKey(r.case, r.agent);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(r);
+  }
+  return Array.from(groups.values(), (group) => {
+    const first = group[0];
+    const failure = group.find((r) => r.result !== "pass");
+    const passed = group.filter((r) => r.result === "pass").length;
+    const skipped = ["blocked", "unchecked"].includes(first.result);
+    const average = (key: "toolCalls" | "toolErrors" | "seconds") =>
+      Number(
+        (group.reduce((sum, r) => sum + r[key], 0) / group.length).toFixed(1),
+      );
+    let result = first.result;
+    if (!skipped && failure) {
+      if (passed) result = "flaky";
+      else result = group.some((r) => r.result === "error") ? "error" : "fail";
+    }
+    return {
+      case: first.case,
+      agent: first.agent,
+      group: first.group,
+      result,
+      passes: skipped ? "0/0" : passed + "/" + group.length,
+      why: failure?.why ?? "",
+      toolCalls: average("toolCalls"),
+      toolErrors: average("toolErrors"),
+      seconds: average("seconds"),
+    };
+  });
+}
 async function main() {
   const { values } = parseArgs({
     options: {
       agent: { type: "string", default: "both" },
       case: { type: "string" },
       group: { type: "string" },
+      repeat: { type: "string", default: "1" },
+      "only-failed": { type: "string" },
       parallel: { type: "string", default: "1" },
     },
   });
@@ -121,6 +167,13 @@ async function main() {
       : values.agent === "claude" || values.agent === "codex"
         ? [values.agent]
         : [];
+  const repeat = Number(values.repeat);
+  if (!Number.isSafeInteger(repeat) || repeat < 1)
+    throw new Error("Invalid repeat count");
+  const failed =
+    values["only-failed"] === undefined
+      ? undefined
+      : onlyFailed(JSON.parse(await readFile(values["only-failed"], "utf8")));
   const parallel = Number(values.parallel);
   if (!agents.length || !Number.isSafeInteger(parallel) || parallel < 1)
     throw new Error("Invalid agent or parallel count");
@@ -131,28 +184,48 @@ async function main() {
   );
   if (!selected.length) throw new Error("No matching cases");
   const ready = new Set<Agent>();
-  const jobs = selected.flatMap((c) =>
-      agents.map((a) => () => run(c, a, ready)),
-    ),
-    results: Awaited<ReturnType<typeof run>>[] = [];
-  async function worker() {
-    try {
-      for (let job = jobs.shift(); job; job = jobs.shift())
-        results.push(await job());
-    } catch (e) {
-      jobs.length = 0;
-      throw e;
-    }
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(parallel, jobs.length) }, worker),
+  const pairs = selected.flatMap((entry) =>
+    agents
+      .filter((agent) => !failed || failed.has(pairKey(entry.id, agent)))
+      .map((agent) => ({ entry, agent })),
   );
+  const results: Run[] = [];
+  async function batch(jobs: typeof pairs) {
+    let next = 0;
+    const offset = results.length;
+    async function worker() {
+      try {
+        while (next < jobs.length) {
+          const index = next++;
+          const { entry, agent } = jobs[index];
+          results[offset + index] = await run(entry, agent, ready);
+        }
+      } catch (e) {
+        next = jobs.length;
+        throw e;
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(parallel, jobs.length) }, worker),
+    );
+  }
+  await batch(pairs);
+  if (repeat > 1)
+    await batch(
+      pairs.flatMap((pair, i) =>
+        ["blocked", "unchecked"].includes(results[i].result)
+          ? []
+          : Array.from({ length: repeat - 1 }, () => pair),
+      ),
+    );
   results.sort((a, b) => a.case - b.case || a.agent.localeCompare(b.agent));
-  console.table(results, [
+  const rows = aggregate(results);
+  console.table(rows, [
     "case",
     "group",
     "agent",
     "result",
+    "passes",
     "toolCalls",
     "toolErrors",
     "seconds",
@@ -161,11 +234,11 @@ async function main() {
   for (const agent of agents)
     console.log(
       agent,
-      ...["pass", "fail", "blocked", "unchecked", "error"].map(
+      ...["pass", "fail", "flaky", "blocked", "unchecked", "error"].map(
         (s) =>
           (({ pass: "passed", fail: "failed" })[s] ?? s) +
           " " +
-          results.filter((r) => r.agent === agent && r.result === s).length,
+          rows.filter((r) => r.agent === agent && r.result === s).length,
       ),
     );
   await mkdir("evals/results", { recursive: true });
@@ -173,7 +246,7 @@ async function main() {
     "evals/results/" + new Date().toISOString().replaceAll(":", "-") + ".json",
     JSON.stringify(results, null, 2) + "\n",
   );
-  if (results.some((r) => ["error", "fail"].includes(r.result)))
+  if (rows.some((r) => ["error", "fail", "flaky"].includes(r.result)))
     process.exitCode = 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

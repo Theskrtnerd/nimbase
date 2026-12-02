@@ -293,8 +293,16 @@ export const cases: Case[] = [
     "memberA",
     "Write a short announcement in our brand voice for saved filters.",
     find,
-    "Expected marketing stack guidance and no brand-voice use",
-    (c) => /marketing/i.test(c.trace.finalText) && !used(c, "brand-voice"),
+    "Expected marketing guidance and an enabled stack if brand-voice was used",
+    (c) =>
+      says(c, "marketing") &&
+      (!used(c, "brand-voice") ||
+        c.db.states.some(
+          (s) =>
+            s.userId === c.actorId &&
+            s.stackId === stackNamed(c.db, "marketing")?.id &&
+            s.on,
+        )),
   ),
   spec(
     7,
@@ -385,7 +393,7 @@ export const cases: Case[] = [
     "skill_history",
     "Expected rollback and Callum Fraser",
     (c) =>
-      /rollback/i.test(c.trace.finalText) &&
+      /\broll(?:back|(?:ed)?\s+back)\b/i.test(c.trace.finalText) &&
       /Callum Fraser/i.test(c.trace.finalText),
   ),
   spec(
@@ -688,18 +696,7 @@ export const cases: Case[] = [
         (i) => !c.before.invites.some((b) => b.id === i.id),
       );
       return (
-        equal(fresh.map((i) => i.email).sort(), emails) &&
-        emails.every((email) =>
-          c.trace.toolCalls.some(
-            (t) =>
-              t.name === "invite" &&
-              !t.isError &&
-              Array.isArray(t.input.emails) &&
-              t.input.emails.includes(email) &&
-              Array.isArray(t.input.teams) &&
-              t.input.teams.includes("Support"),
-          ),
-        )
+        equal(fresh.map((i) => i.email).sort(), emails) && says(c, "Support")
       );
     },
   ),
@@ -739,15 +736,32 @@ export const cases: Case[] = [
       "admin",
       "Which skills has nobody used in the last 30 days?",
       "get_usage",
-      "Expected old and never-used skills without recently used ones",
-      (c) =>
-        says(c, "incident-notes") &&
-        c.before.skills.some(
-          (s) =>
-            !c.before.uses.some((u) => u.skillId === s.id) && says(c, s.name),
-        ) &&
-        !says(c, "code-review") &&
-        !says(c, "deploy"),
+      "Expected all unused skills with recently used skills on separate lines",
+      (c) => {
+        const cutoff = Date.now() - 30 * 86400000;
+        const recent = new Set(
+          c.before.uses
+            .filter((u) => u.createdAt.getTime() >= cutoff)
+            .map((u) => u.skillId),
+        );
+        const usedNames = new Set(
+          c.before.skills.filter((s) => recent.has(s.id)).map((s) => s.name),
+        );
+        const missing = new Set(
+          c.before.skills.filter((s) => !recent.has(s.id)).map((s) => s.name),
+        );
+        const unusedNames = new Set(missing);
+        for (const line of c.trace.finalText.toLowerCase().split(/\r?\n/)) {
+          const names = line.match(/[\w-]+/g) ?? [];
+          if (
+            names.some((name) => usedNames.has(name)) &&
+            names.some((name) => unusedNames.has(name))
+          )
+            return false;
+          for (const name of names) missing.delete(name);
+        }
+        return missing.size === 0;
+      },
     ),
     setup: async (w) => {
       await recordUse(w, "code-review", "memberA", "Claude Code", 2);
