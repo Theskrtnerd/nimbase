@@ -3,12 +3,7 @@
   "mcpServers": {
     "nimbase": {
       "type": "streamable-http",
-      "url": "https://skills.nimbase.ai/mcp",
-      "extensions": {
-        "com.openai": {
-          "auth": { "type": "oauth", "client": { "mode": "dcr" } }
-        }
-      }
+      "url": "https://skills.nimbase.ai/mcp"
     }
   }
 }
