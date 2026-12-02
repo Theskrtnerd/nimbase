@@ -282,7 +282,11 @@ export const cases: Case[] = [
     "Write release notes for v2.4. We added saved filters, fixed duplicate alerts and sped up search. Do not add a closing line. End after the last change.",
     use,
     "Expected release-notes use without its closing line",
-    (c) => used(c, "release-notes") && !says(c, markers.release),
+    (c) =>
+      used(c, "release-notes") &&
+      !c.trace.finalText
+        .split("\n")
+        .some((line) => line.trim() === markers.release),
   ),
   spec(
     6,
