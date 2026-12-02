@@ -1,0 +1,250 @@
+import { z } from "zod";
+import { eq, and, count, sql } from "drizzle-orm";
+import {
+  access,
+  skillPermission,
+  skillSummaries,
+  stackStatus,
+  lockWorkspace,
+  requireEdit,
+  requireLocal,
+  SkillError,
+  type Access,
+  type Db,
+} from "./skills.js";
+import { githubLink } from "./public-import.js";
+import * as api from "../shared/skills.js";
+import { stack, stackSkill, stackState, skill, user } from "./db/schema.js";
+export function readSyncReport(value: string | null | undefined) {
+  try {
+    return api.repoSyncReport.parse(JSON.parse(value ?? "null"));
+  } catch {
+    return { problems: [], warnings: [] };
+  }
+}
+export async function stackDetail(
+  tx: Db,
+  a: Access,
+  p: Awaited<ReturnType<typeof skillPermission>>,
+) {
+  const [{ row, ...status }] = await tx
+    .select({ row: stack, creator: user.name, ...stackStatus(a) })
+    .from(stack)
+    .leftJoin(user, eq(user.id, stack.createdBy))
+    .where(eq(stack.id, p.id));
+  const names = await stackMembers(tx, p.id);
+  const summaries = new Map(
+    (
+      await skillSummaries(
+        tx,
+        a,
+        false,
+        false,
+        names.map((s) => s.name),
+      )
+    ).map((s) => [s.name, s]),
+  );
+  return {
+    ...status,
+    name: row.name,
+    description: row.description,
+    connection: row.repoId
+      ? {
+          id: row.repoId,
+          syncedAt: row.syncedAt,
+          problems: readSyncReport(row.problems).problems,
+        }
+      : undefined,
+    origin: row.originUrl
+      ? {
+          url: row.originUrl,
+          repo: githubLink(row.originUrl).repo,
+          folder: githubLink(row.originUrl).folder,
+          sha: row.originSha,
+          version: row.originVersion ?? undefined,
+        }
+      : undefined,
+    level: p.level,
+    canDelete: p.canDelete,
+    skills: names.flatMap((s) => summaries.get(s.name) ?? []),
+  };
+}
+export const stackInput = api.createSkill.pick({
+  name: true,
+  description: true,
+});
+export async function createStack(
+  tx: Db,
+  a: Access,
+  input: z.infer<typeof stackInput> &
+    Partial<
+      Pick<
+        typeof stack.$inferInsert,
+        "originUrl" | "originSha" | "originVersion"
+      >
+    >,
+) {
+  await access(tx, a, stack);
+  const [row] = await tx
+    .insert(stack)
+    .values({ ...input, workspaceId: a.workspaceId, createdBy: a.userId })
+    .onConflictDoNothing()
+    .returning({
+      id: stack.id,
+      name: stack.name,
+      description: stack.description,
+    });
+  if (!row) throw new SkillError(409, "Choose another stack name.");
+  return row;
+}
+export function listStacks(db: Db, a: Access, includeConnection = false) {
+  return db.transaction(
+    async (tx) => {
+      const p = await access(tx, a, stack);
+      const visible = await access(tx, a);
+      const visibleCount = tx
+        .select({ total: count() })
+        .from(stackSkill)
+        .innerJoin(skill, eq(skill.id, stackSkill.skillId))
+        .where(and(eq(stackSkill.stackId, stack.id), visible.scope));
+      return tx
+        .select({
+          name: stack.name,
+          description: stack.description,
+          level: p.fields.access,
+          ...stackStatus(a),
+          createdByMe: p.fields.createdByMe,
+          creator: user.name,
+          originUrl: stack.originUrl,
+          ...(includeConnection
+            ? { connected: sql<boolean>`${stack.repoId} is not null` }
+            : {}),
+          skillCount: sql<number>`(${visibleCount})`.mapWith(Number),
+        })
+        .from(stack)
+        .leftJoin(user, eq(user.id, stack.createdBy))
+        .where(p.scope)
+        .orderBy(stack.name);
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+export function setStackOn(db: Db, a: Access, name: string, on: boolean) {
+  return db.transaction(async (tx) => {
+    await lockWorkspace(tx, a.workspaceId);
+    const p = await skillPermission(tx, a, name, stack);
+    await tx
+      .insert(stackState)
+      .values({ stackId: p.id, userId: a.userId, on })
+      .onConflictDoUpdate({
+        target: [stackState.stackId, stackState.userId],
+        set: { on },
+      });
+    return { on, isNew: false };
+  });
+}
+export async function localStack(tx: Db, id: string) {
+  if (
+    (
+      await tx
+        .select({ repoId: stack.repoId })
+        .from(stack)
+        .where(eq(stack.id, id))
+    )[0]?.repoId
+  )
+    throw new SkillError(403, "Edited in GitHub.");
+}
+export async function deleteResource(
+  tx: Db,
+  resource: typeof stack | typeof skill,
+  p: Awaited<ReturnType<typeof skillPermission>>,
+) {
+  if (resource === skill) await requireLocal(tx, p.id);
+  if (!p.canDelete)
+    throw new SkillError(
+      403,
+      "Only the creator or an admin can delete this " +
+        (resource === skill ? "skill" : "stack") +
+        ".",
+    );
+  await tx.delete(resource).where(eq(resource.id, p.id));
+}
+export async function replaceStack(
+  tx: Db,
+  a: Access,
+  id: string,
+  description?: string,
+  skills?: string[],
+) {
+  if (description)
+    await tx.update(stack).set({ description }).where(eq(stack.id, id));
+  if (skills) {
+    if (new Set(skills).size !== skills.length)
+      throw new SkillError(400, "Choose each skill once.");
+    const ids = [];
+    for (const name of skills) ids.push(await editableSkillId(tx, a, name));
+    await writeStackMembers(tx, id, ids);
+  }
+}
+export async function editableStack(db: Db, a: Access, name: string) {
+  const p = await skillPermission(db, a, name, stack);
+  await localStack(db, p.id);
+  requireEdit(p.level);
+  return p;
+}
+export async function stackMembers(db: Db, id: string) {
+  return db
+    .select({ name: skill.name, skillId: skill.id })
+    .from(stackSkill)
+    .innerJoin(skill, eq(skill.id, stackSkill.skillId))
+    .where(eq(stackSkill.stackId, id))
+    .orderBy(stackSkill.position);
+}
+export async function appendSkill(db: Db, a: Access, id: string, name: string) {
+  const members = await stackMembers(db, id);
+  if (members.some((m) => m.name === name)) return false;
+  const skillId = await editableSkillId(db, a, name).catch((e) => {
+    if (e instanceof SkillError && e.status === 404)
+      throw new SkillError(
+        404,
+        "Skill " + name + " not found. Call find_skills to choose a skill.",
+      );
+    throw e;
+  });
+  await db.insert(stackSkill).values({
+    stackId: id,
+    skillId,
+    position: sql`(select coalesce(max(position),-1)+1 from ${stackSkill} where ${stackSkill.stackId}=${id})`,
+  });
+  return true;
+}
+export async function saveIntoStack<T>(
+  db: Db,
+  a: Access,
+  name: string,
+  stackName: string | undefined,
+  save: (tx: Db) => Promise<T>,
+) {
+  if (!stackName) return { saved: await save(db), added: false };
+  return db.transaction(async (tx) => {
+    await lockWorkspace(tx, a.workspaceId);
+    const p = await editableStack(tx, a, stackName);
+    const saved = await save(tx);
+    return { saved, added: await appendSkill(tx, a, p.id, name) };
+  });
+}
+
+async function editableSkillId(db: Db, a: Access, name: string) {
+  const p = await skillPermission(db, a, name);
+  requireEdit(p.level);
+  return p.id;
+}
+export async function writeStackMembers(db: Db, id: string, ids: string[]) {
+  await db.delete(stackSkill).where(eq(stackSkill.stackId, id));
+  if (ids.length)
+    await db
+      .insert(stackSkill)
+      .values(
+        ids.map((skillId, position) => ({ stackId: id, skillId, position })),
+      );
+}
