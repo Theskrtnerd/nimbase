@@ -239,7 +239,7 @@ export function AppShell() {
             </SidebarAdd>
           </SidebarGroup>
         </nav>
-        <SidebarFooter>
+        <SidebarFooter className="grid gap-2">
           <SidebarItem asChild icon={<LifeBuoy />}>
             <Button
               variant="bare"
@@ -250,6 +250,7 @@ export function AppShell() {
               {open && "Feedback"}
             </Button>
           </SidebarItem>
+          <hr className="border-line-soft" />
           <Menu>
             <MenuTrigger asChild>
               <Button
