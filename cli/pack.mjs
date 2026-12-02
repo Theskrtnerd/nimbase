@@ -13,6 +13,7 @@ mkdirSync("dist/npm/cli", { recursive: true });
 for (const file of readdirSync("dist/cli"))
   if (file.endsWith(".js")) cpSync("dist/cli/" + file, "dist/npm/cli/" + file);
 cpSync("LICENSE", "dist/npm/LICENSE");
+cpSync("cli/README.md", "dist/npm/README.md");
 writeFileSync(
   "dist/npm/package.json",
   JSON.stringify(
@@ -23,10 +24,16 @@ writeFileSync(
         "Keep your team's agent skills in step on your laptop, for Claude Code, Codex and Cursor.",
       license: root.license,
       homepage: "https://skills.nimbase.ai",
+      repository: {
+        type: "git",
+        url: "git+https://github.com/Theskrtnerd/nimbase.git",
+      },
+      bugs: "https://github.com/Theskrtnerd/nimbase/issues",
+      keywords: ["agent-skills", "claude-code", "codex", "cursor", "mcp"],
       type: "module",
       bin: { nimbase: "cli/index.js" },
       engines: { node: ">=22" },
-      files: ["cli", "LICENSE"],
+      files: ["cli", "LICENSE", "README.md"],
     },
     null,
     2,
