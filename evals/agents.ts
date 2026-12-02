@@ -127,7 +127,7 @@ export async function runAgent(
       join(config, "config.toml"),
       "[sandbox_workspace_write]\nnetwork_access = true\n[mcp_servers.nimbase]\nurl = " +
         JSON.stringify(url) +
-        '\nbearer_token_env_var = "NIMBASE_EVAL_TOKEN"\n',
+        '\nbearer_token_env_var = "NIMBASE_EVAL_TOKEN"\ndefault_tools_approval_mode = "approve"\n',
     );
     Object.assign(env, {
       HOME: home,
