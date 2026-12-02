@@ -14,7 +14,6 @@ import {
   stackStatus,
   skillSummaries,
   history,
-  shareSkill,
   listSkills,
   readSkill,
   saveSkill,
@@ -313,30 +312,6 @@ export const skillOperations = [
         agent,
       );
       return "Saved v" + saved.version + " at " + origin + "/skills/" + name;
-    },
-  }),
-  operation({
-    name: "share_skill",
-    effect: "write",
-    title: "Share a skill",
-    description: "Give one person, team or the workspace access to a skill.",
-    input: z.object({
-      name,
-      with: z
-        .string()
-        .min(1)
-        .describe(
-          "workspace for everyone, a member's email, or a team's name.",
-        ),
-      level: z
-        .enum(["use", "edit"])
-        .describe("Whether the recipient can use or edit the skill."),
-    }),
-    run: async ({ access: a, db }, { name, with: target, level }) => {
-      await shareSkill(db, a, name, target, level);
-      return (
-        target.replace(/\s+/gu, " ") + " can now " + level + " " + name + "."
-      );
     },
   }),
 ];

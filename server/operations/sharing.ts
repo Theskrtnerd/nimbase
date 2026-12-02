@@ -1,0 +1,255 @@
+import {
+  importFromGithub,
+  updateSkillFromSource,
+  updateStackFromSource,
+} from "../imports.js";
+import { z } from "zod";
+import { skillName } from "../../shared/skills.js";
+import { skill, stack } from "../db/schema.js";
+import { setPublicLink, shareResource, SkillError } from "../skills.js";
+import { operation } from "./define.js";
+const kind = z
+  .enum(["skill", "stack"])
+  .describe("Whether to change a skill or a stack.");
+const name = skillName.describe("The skill or stack name.");
+function teamEdit(name: string, version: number) {
+  return (
+    name +
+    " had edits from your team. They are in version " +
+    version +
+    ". Compare with get_skill and save what should stay."
+  );
+}
+export const sharingOperations = [
+  operation({
+    name: "share",
+    title: "Share a skill or stack",
+    effect: "replace",
+    description:
+      "Change one recipient's access. If the person has not said who should get it, ask.",
+    input: z.object({
+      kind,
+      name,
+      with: z
+        .string()
+        .min(1)
+        .describe(
+          "workspace for everyone, a member's email, or a team's name.",
+        ),
+      level: z
+        .enum(["use", "edit", "none"])
+        .describe("Use or edit access, or none to remove the grant."),
+    }),
+    run: async ({ db, access }, { kind, name, with: target, level }) => {
+      await shareResource(
+        db,
+        access,
+        name,
+        target,
+        level,
+        kind === "skill" ? skill : stack,
+      );
+      return level === "none"
+        ? target + " no longer has access to " + name + "."
+        : target + " can now " + level + " " + name + ".";
+    },
+  }),
+  operation({
+    name: "set_public_link",
+    title: "Set a public link",
+    effect: "replace",
+    description:
+      "The link works for people outside the workspace, so only create one when the person asks.",
+    input: z.object({
+      kind,
+      name,
+      on: z.boolean().describe("Turn the public link on or off."),
+    }),
+    run: async ({ db, access, origin }, { kind, name, on }) => {
+      try {
+        const { token } = await setPublicLink(
+          db,
+          access,
+          name,
+          on,
+          kind === "skill" ? skill : stack,
+        );
+        return on
+          ? "Anyone with this link can view and download " +
+              name +
+              ": " +
+              origin +
+              (kind === "skill" ? "/s/" : "/k/") +
+              token
+          : "The public link for " + name + " is off.";
+      } catch (error) {
+        if (
+          error instanceof SkillError &&
+          error.message === "Public skill links are off."
+        )
+          throw new SkillError(
+            403,
+            "Public links are off, and an admin can allow them in the workspace settings.",
+          );
+        throw error;
+      }
+    },
+  }),
+  operation({
+    name: "import_from_github",
+    effect: "replace",
+    title: "Import from GitHub",
+    description:
+      "Import from a public GitHub link. Run it with dry_run first and show the person the list, unless they already said what to import.",
+    input: z.object({
+      url: z.string().describe("Public GitHub link to import."),
+      names: z
+        .array(skillName)
+        .optional()
+        .describe("Import only these skills."),
+      stack: skillName.optional().describe("Create a stack with this name."),
+      dry_run: z.boolean().optional().describe("Preview without importing."),
+    }),
+    run: async (
+      { db, access, origin, fetcher = fetch },
+      { url, names, stack, dry_run },
+    ) => {
+      const result = await importFromGithub(
+        db,
+        access,
+        { url, names, stack: stack ? { name: stack } : undefined },
+        !!dry_run,
+        fetcher,
+        true,
+      );
+      if (result.kind === "Marketplace")
+        return [
+          "Marketplace of plugins",
+          ...result.web.plugins.map((p) =>
+            [p.name, p.url || p.reason].join(" · "),
+          ),
+          "Call import_from_github again with one plugin's link.",
+        ].join("\n");
+      const value = result.web;
+      const left = Object.entries(result.leftOut ?? {}).map(
+        ([part, count]) => "Left out · " + part + " · " + count,
+      );
+      if (value.skills)
+        return [
+          result.kind,
+          ...value.skills
+            .filter((s) => !names || names.includes(s.name))
+            .map((s) =>
+              [
+                s.name,
+                s.description,
+                stack && s.reusable ? "Add existing skill to stack" : s.reason,
+                ...s.skipped,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            ),
+          ...(stack ? ["Create stack · " + stack] : []),
+          ...(names ?? [])
+            .filter((n) => !value.skills.some((s) => s.name === n))
+            .map((n) => n + " · Skill not found."),
+          ...left,
+        ].join("\n");
+      return [
+        "Imported " +
+          value.imported.length +
+          (value.imported.length === 1 ? " skill." : " skills."),
+        ...value.imported.map(
+          (name) => name + " · " + origin + "/skills/" + name,
+        ),
+        ...(value.stack
+          ? ["Stack · " + origin + "/stacks/" + value.stack]
+          : []),
+        ...value.skipped,
+        ...left,
+      ].join("\n");
+    },
+  }),
+  operation({
+    name: "update_from_source",
+    effect: "replace",
+    title: "Update from source",
+    description:
+      "Pull changes from the original GitHub link. Run it with dry_run first.",
+    input: z.object({
+      kind,
+      name,
+      dry_run: z.boolean().optional().describe("Preview upstream changes."),
+      add: z.array(skillName).optional().describe("Stack skills to add."),
+      update: z.array(skillName).optional().describe("Stack skills to update."),
+      remove: z.array(skillName).optional().describe("Stack skills to remove."),
+    }),
+    run: async (
+      { db, access, origin, fetcher = fetch },
+      { kind, name, dry_run, ...choices },
+    ) => {
+      if (kind === "skill") {
+        if (choices.add || choices.update || choices.remove)
+          throw new SkillError(
+            400,
+            "Use add, update and remove only with a stack.",
+          );
+        const result = await updateSkillFromSource(
+          db,
+          access,
+          name,
+          fetcher,
+          !!dry_run,
+          true,
+        );
+        if (dry_run)
+          return (
+            result.message + (result.edited ? " · edited by your team" : "")
+          );
+        if (result.message === "Already up to date.") return result.message;
+        return [
+          result.message + " " + origin + "/skills/" + name,
+          ...(result.edited ? [teamEdit(name, result.version)] : []),
+        ].join("\n");
+      }
+      const { web, applied, edits, remaining } = await updateStackFromSource(
+        db,
+        access,
+        name,
+        choices,
+        !!dry_run,
+        fetcher,
+        true,
+      );
+      if ("added" in web)
+        return web.differs
+          ? [
+              ...web.added.map((s) => ["Added", s] as const),
+              ...web.changed.map((s) => ["Changed", s] as const),
+              ...web.removed.map((s) => ["Removed", s] as const),
+            ]
+              .map(([action, s]) =>
+                [
+                  action,
+                  s.name,
+                  s.edited ? "edited by your team" : "",
+                  s.reason,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+              )
+              .join("\n")
+          : "Already up to date.";
+      return [
+        applied.length
+          ? "Updated " + name + " · " + origin + "/stacks/" + name
+          : remaining || web.skipped.length
+            ? "No changes applied."
+            : "Already up to date.",
+        ...applied,
+        ...web.skipped,
+        ...edits.map((e) => teamEdit(e.name, e.version)),
+      ].join("\n");
+    },
+  }),
+];

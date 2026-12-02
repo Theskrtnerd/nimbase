@@ -754,17 +754,32 @@ export async function setPublicLink(
     return row;
   });
 }
-export async function shareSkill(
+export async function checkGrantLevels(
+  db: Db,
+  resource: typeof skill | typeof stack,
+  id: string,
+  grantsEdit: boolean,
+) {
+  if (
+    resource === stack &&
+    grantsEdit &&
+    (await db.select().from(stack).where(eq(stack.id, id)))[0]?.repoId
+  )
+    throw new SkillError(400, "Connected stacks grant can use access.");
+}
+export async function shareResource(
   db: Db,
   a: Access,
   name: string,
   target: string,
-  level: "use" | "edit",
+  level: "use" | "edit" | "none",
+  resource: typeof skill | typeof stack,
 ) {
   return db.transaction(async (tx) => {
     await lockWorkspace(tx, a.workspaceId);
-    const permission = await skillPermission(tx, a, name);
+    const permission = await skillPermission(tx, a, name, resource);
     requireEdit(permission.level);
+    await checkGrantLevels(tx, resource, permission.id, level === "edit");
     let subjectId = a.workspaceId;
     let kind: "workspace" | "team" | "user" = "workspace";
     if (target !== "workspace") {
@@ -787,13 +802,45 @@ export async function shareSkill(
       subjectId = subject.id;
       kind = person ? "user" : "team";
     }
-    await tx
-      .insert(skillGrant)
-      .values({ skillId: permission.id, kind, subjectId, level })
-      .onConflictDoUpdate({
-        target: [skillGrant.skillId, skillGrant.kind, skillGrant.subjectId],
-        set: { level },
-      });
+    if (level === "none") {
+      const grant = resource === skill ? skillGrant : stackGrant;
+      const key =
+        grant === skillGrant ? skillGrant.skillId : stackGrant.stackId;
+      const removed = await tx
+        .delete(grant)
+        .where(
+          and(
+            eq(key, permission.id),
+            eq(grant.kind, kind),
+            eq(grant.subjectId, subjectId),
+          ),
+        )
+        .returning({ id: key });
+      if (!removed.length)
+        throw new SkillError(404, target + " has no grant for " + name + ".");
+    } else if (resource === skill) {
+      await tx
+        .insert(skillGrant)
+        .values({ kind, subjectId, level, skillId: permission.id })
+        .onConflictDoUpdate({
+          target: [skillGrant.skillId, skillGrant.kind, skillGrant.subjectId],
+          set: { level },
+        });
+    } else {
+      await tx
+        .insert(stackGrant)
+        .values({
+          kind,
+          subjectId,
+          level,
+          stackId: permission.id,
+          sharedBy: a.userId,
+        })
+        .onConflictDoUpdate({
+          target: [stackGrant.stackId, stackGrant.kind, stackGrant.subjectId],
+          set: { level },
+        });
+    }
   });
 }
 function windowStart(days: number) {

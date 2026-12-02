@@ -50,6 +50,7 @@ export function connectorRoutes(
   auth: ReturnType<typeof createAuth>,
   currentWorkspace: (userId: string) => Promise<{ id: string } | null>,
   sender: Sender | null,
+  fetcher: typeof fetch = fetch,
 ) {
   const app = new Hono<{
     Variables: { connector: Awaited<ReturnType<typeof connector>> };
@@ -155,6 +156,7 @@ export function connectorRoutes(
       origin,
       auth.options.secret,
       sender,
+      fetcher,
     );
   });
   app.get("/api/consent", async (c) => {
