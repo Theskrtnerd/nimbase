@@ -165,7 +165,12 @@ export const stackOperations = [
     }),
     run: async ({ db, access }, { name, on }) => {
       await setStackOn(db, access, name, on);
-      return name + " is now " + (on ? "on" : "off") + " for you.";
+      return (
+        name +
+        " is now " +
+        (on ? "on" : "off") +
+        " for you. If the person did not ask for this, tell them."
+      );
     },
   }),
   operation({

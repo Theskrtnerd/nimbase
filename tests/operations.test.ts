@@ -108,25 +108,25 @@ test("build, inspect, switch and delete shared stacks through the connector", as
     "writing · off · 1 skill · you can use · Writing notes · new",
   );
   expect(await read("get_skill", { name: "outline" })).toBe(
-    "outline · v2 · you can use\nDescription: Outline notes\nStacks: writing\nAgents do not get this skill: turn on writing with set_stack_on.\n\nRevise\n\nOther files, read with get_skill and file:\n- sample.txt",
+    "outline · v2 · you can use\nDescription: Outline notes\nStacks: writing\nAgents do not get this skill because the writing stack is off for this person. Turn it on with set_stack_on only if they agree, or tell them you did.\n\nRevise\n\nOther files, read with get_skill and file:\n- sample.txt",
   );
   expect(await read("find_skills")).toBe(
-    "Not listed: 1 skill in stacks that are off for you (writing). Turn one on with set_stack_on.",
+    "Not listed: 1 skill in a stack that is off for you (writing). If it may fit, tell the person which stack it is in. Turn the stack on with set_stack_on only if they agree, or tell them you did.",
   );
   expect(await read("find_skills", { stack: "writing" })).toBe(
-    "writing is off for you, so your agents do not get these skills. Turn it on with set_stack_on.\noutline · Outline notes · v2",
+    "writing is off for you, so your agents do not get these skills. Turn it on with set_stack_on only if the person agrees, or tell them you did.\noutline · Outline notes · v2",
   );
   expect(await read("find_skills", { stack: "absent" })).toBe(
     "Stack not found. Call list_stacks to see your stacks.",
   );
   expect(await read("set_stack_on", { name: "writing", on: true })).toBe(
-    "writing is now on for you.",
+    "writing is now on for you. If the person did not ask for this, tell them.",
   );
   expect(await read("find_skills", { stack: "writing" })).toBe(
     "outline · Outline notes · v2",
   );
   expect(await read("set_stack_on", { name: "writing", on: false })).toBe(
-    "writing is now off for you.",
+    "writing is now off for you. If the person did not ask for this, tell them.",
   );
   expect(await call("list_stacks")).toContain("writing · on ·");
   expect(
@@ -153,7 +153,7 @@ test("build, inspect, switch and delete shared stacks through the connector", as
     "Saved revise v1 at " + origin + "/skills/revise and added to writing.",
   );
   expect(await read("find_skills")).toBe(
-    "Not listed: 2 skills in stacks that are off for you (writing). Turn one on with set_stack_on.",
+    "Not listed: 2 skills in stacks that are off for you (writing). If one may fit, tell the person which stack it is in. Turn a stack on with set_stack_on only if they agree, or tell them you did.",
   );
   expect(await save({ remove_skills: ["revise"] })).toBe(
     saved(1) + " Removed: revise.",

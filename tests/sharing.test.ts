@@ -242,22 +242,25 @@ test("preview imports and follow their sources", async () => {
     description: "Writing notes",
     message: "Edit",
   });
+  const skillUpdate = (args = {}) =>
+    call("update_from_source", { kind: "skill", name: "notes", ...args });
+  expect(await skillUpdate({ dry_run: true })).toBe(
+    "Already up to date. · edited by your team",
+  );
   revision = 2;
   const preview = await update({ dry_run: true });
   for (const line of [
     "Added · new",
-    "Changed · notes · edited by your team",
+    "notes · changed upstream · edited by your team. Update it too: your team's version stays in its history, and the result says how to merge the edits back.",
     "Removed · old",
   ])
     expect(preview).toContain(line);
-  const skillUpdate = (args = {}) =>
-    call("update_from_source", { kind: "skill", name: "notes", ...args });
   expect(await skillUpdate({ dry_run: true })).toContain(
-    "Changed upstream. · edited by your team",
+    "Changed upstream · edited by your team. Update it too: your team's version stays in its history, and the result says how to merge the edits back.",
   );
   expect(await call("get_skill", { name: "notes" })).toContain("Team notes");
   const warning =
-    "notes had edits from your team. They are in version 2. Compare with get_skill and save what should stay.";
+    "notes had edits from your team. They are in version 2. Read it and the new version with get_skill, then call save_skill with a version that keeps both the upstream change and your team's edit.";
   expect(await update()).toContain(warning);
   expect(await call("get_stack", { name: "kit" })).toContain("old ·");
   expect(await skillUpdate()).toBe("Already up to date.");

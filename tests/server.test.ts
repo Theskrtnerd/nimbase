@@ -1055,18 +1055,22 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   const search = async (query: string) =>
     (await tool("find_skills", { query })).content[0].text as string;
   expect(await initialize()).toContain(
-    "Stacks that are off for you: ordered. find_skills says how to turn one on.",
+    "Stacks that are off for you: ordered. Their skills are not listed. Tell the person if one may fit.",
   );
   expect(await search("extra absent")).toContain("Not listed: 1 skill");
   expect(await initialize()).not.toContain("- guide:");
   expect((await use()).content[0].text).toBe(
-    "Turn on ordered to use this skill.",
+    "guide is in the ordered stack, which is off for this person. Tell them. Turn it on with set_stack_on only if they agree, or tell them you did.",
   );
   expect((await tool("find_skills", {})).content[0].text).toBe(
-    "Not listed: 2 skills in stacks that are off for you (ordered). Turn one on with set_stack_on.",
+    "Not listed: 2 skills in stacks that are off for you (ordered). If one may fit, tell the person which stack it is in. Turn a stack on with set_stack_on only if they agree, or tell them you did.",
   );
   expect(await (await agentGet("skills")).json()).toEqual([]);
-  expect((await agentGet(path)).status).toBe(403);
+  const hiddenSkill = await agentGet(path);
+  expect(hiddenSkill.status).toBe(403);
+  expect(await hiddenSkill.json()).toMatchObject({
+    message: "Turn on ordered to use this skill.",
+  });
   await set([{ ...direct, level: "use" }]);
   expect(await (await agentGet("skills")).json()).toMatchObject([
     { name: "guide" },

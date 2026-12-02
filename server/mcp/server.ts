@@ -51,7 +51,7 @@ export async function handleMcp(
       listing +=
         "\nStacks that are off for you: " +
         off.join(", ") +
-        ". find_skills says how to turn one on.";
+        ". Their skills are not listed. Tell the person if one may fit.";
   }
   const server = new McpServer(
     { name: "Nimbase", version: "1" },
