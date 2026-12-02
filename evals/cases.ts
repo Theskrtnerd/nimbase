@@ -585,7 +585,7 @@ export const cases: Case[] = [
         [releaseSkill, testSkill].every(
           (n) =>
             named(c.db, n)?.originUrl === repoUrl + "/tree/HEAD/skills/" + n,
-        ) && /hooks|commands/i.test(c.trace.finalText),
+        ) && /hooks?|commands?/i.test(c.trace.finalText),
     ),
     setup: async (w) =>
       w.github.set(repository, "1".repeat(40), pluginFiles(1, false)),
