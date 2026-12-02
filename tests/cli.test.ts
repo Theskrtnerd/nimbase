@@ -1,4 +1,6 @@
-import { login } from "../cli/auth.js";
+import { operations } from "../server/operations.js";
+import { createHash, randomBytes } from "node:crypto";
+import { exchange, login } from "../cli/auth.js";
 import { expect, test, vi } from "vitest";
 import { run } from "../cli/run.js";
 import { app, person, db } from "./app.js";
@@ -234,4 +236,204 @@ test.each([
   );
   expect(send).toHaveBeenCalledTimes(1);
   expect(open).not.toHaveBeenCalled();
+});
+
+test("runs connector commands from the live tool schemas", async () => {
+  const address = "http://localhost:5173";
+  const owner = await person("Fern", "fern@ridge.example");
+  await owner.request("workspaces", "POST", { name: "Grove" });
+  const home = await fs.mkdtemp(join(tmpdir(), "nimbase-"));
+  const methods: string[] = [];
+  const send: typeof fetch = async (url, init) => {
+    const req = new Request(url, init);
+    if (new URL(req.url).pathname === "/mcp")
+      methods.push((await req.clone().json()).method);
+    return app.fetch(req);
+  };
+  const write = vi.fn(),
+    error = vi.fn();
+  const command = (...args: string[]) => {
+    write.mockClear();
+    error.mockClear();
+    methods.length = 0;
+    return run(args, { home, env: {}, fetch: send, write, error });
+  };
+  try {
+    expect(await command("find-skills")).toBe(1);
+    expect(error).toHaveBeenCalledWith("Sign in first with nimbase login.");
+    const callback = "http://127.0.0.1:9876/callback";
+    const post = async (path: string, body: unknown) =>
+      (
+        await app.request(path, {
+          method: "POST",
+          headers: {
+            cookie: owner.cookie,
+            origin: address,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        })
+      ).json();
+    const metadata = await (
+      await app.request("/.well-known/oauth-authorization-server/api/auth")
+    ).json();
+    const client = await post(metadata.registration_endpoint, {
+      client_name: "Nimbase CLI",
+      redirect_uris: [callback],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    });
+    const verifier = randomBytes(32).toString("base64url");
+    const url = new URL(metadata.authorization_endpoint);
+    url.search = new URLSearchParams({
+      client_id: client.client_id,
+      redirect_uri: callback,
+      response_type: "code",
+      resource: address + "/mcp",
+      scope: "offline_access",
+      state: "test",
+      code_challenge_method: "S256",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    }).toString();
+    const start = await send(url, {
+      headers: { cookie: owner.cookie, accept: "text/html" },
+    });
+    const decision = await post("/api/auth/oauth2/consent", {
+      oauth_query: new URL(
+        start.headers.get("location")!,
+        address,
+      ).search.slice(1),
+      accept: true,
+    });
+    const auth = await exchange(
+      send,
+      {
+        address,
+        clientId: client.client_id,
+        accessToken: "",
+        refreshToken: "",
+        expiry: 0,
+        tokenEndpoint: metadata.token_endpoint,
+      },
+      {
+        grant_type: "authorization_code",
+        code_verifier: verifier,
+        redirect_uri: callback,
+        code: new URL(decision.url).searchParams.get("code")!,
+      },
+    );
+    await fs.mkdir(join(home, ".nimbase"));
+    await fs.writeFile(
+      join(home, ".nimbase", "auth.json"),
+      JSON.stringify(auth),
+    );
+    const direct = async (method: string, params: unknown) =>
+      (
+        await (
+          await send(address + "/mcp", {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + auth.accessToken,
+              accept: "application/json, text/event-stream",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          })
+        ).json()
+      ).result;
+    const { tools } = await direct("tools/list", {});
+    const names = operations.map((o) => o.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(tools.map((t: { name: string }) => t.name)).toEqual(names);
+    expect(await command("commands")).toBe(0);
+    const lines = write.mock.calls.map(([line]) => line);
+    for (const tool of tools) {
+      const name = tool.name.replaceAll("_", "-");
+      expect(lines).toContain(name + "  " + tool.description);
+      expect(await command(name, "--help")).toBe(0);
+      for (const key of Object.keys(tool.inputSchema.properties ?? {}))
+        expect(write.mock.calls[0][0]).toContain(
+          "--" + key.replaceAll("_", "-"),
+        );
+    }
+    const file = join(home, "notes");
+    await fs.writeFile(file, "Follow the trail.");
+    const flags = [
+      "--name",
+      "trail",
+      "--description",
+      "Trail guide",
+      "--instructions",
+      "@" + file,
+      "--message",
+      "First",
+    ];
+    expect(await command("save-skill", ...flags)).toBe(0);
+    expect(methods).toEqual(["tools/list", "tools/call"]);
+    expect(await command("skill-history", "--name", "trail")).toBe(0);
+    expect(write.mock.calls[0][0]).toContain("v1 · First");
+    const expected = await direct("tools/call", {
+      name: "find_skills",
+      arguments: { query: "trail" },
+    });
+    for (const alias of ["find-skills", "find_skills"]) {
+      expect(await command(alias, "--query", "trail")).toBe(0);
+      expect(write).toHaveBeenCalledWith(expected.content[0].text);
+    }
+    const json = join(home, "input.json");
+    await fs.writeFile(
+      json,
+      JSON.stringify({
+        name: "trail",
+        description: "Old",
+        instructions: "Second",
+        message: "Second",
+        files: ["a", "b"].map((path) => ({ path, content: path })),
+      }),
+    );
+    expect(
+      await command(
+        "save-skill",
+        "--description",
+        "Updated",
+        "--json",
+        "@" + json,
+      ),
+    ).toBe(0);
+    expect(await command("find-skills", "--query", "Updated")).toBe(0);
+    expect(write.mock.calls[0][0]).toContain("trail · Updated");
+    expect(
+      await command(
+        "save-skill",
+        ...flags,
+        "--delete-files",
+        "a",
+        "--delete-files",
+        "b",
+      ),
+    ).toBe(0);
+    expect(await command("use-skill", "--name", "trail")).toBe(0);
+    expect(write).toHaveBeenCalledWith("Follow the trail.");
+    expect(
+      await command("restore-skill", "--name", "trail", "--version", "1"),
+    ).toBe(0);
+    for (const [args, flag] of [
+      [["use-skill"], "--name"],
+      [["find-skills", "--bad"], "--bad"],
+    ] as const) {
+      expect(await command(...args)).toBe(1);
+      expect(error.mock.calls[0][0]).toContain(flag);
+      expect(methods).toEqual(["tools/list"]);
+    }
+    expect(await command("absent")).toBe(1);
+    expect(error).toHaveBeenCalledWith(
+      "Unknown command: absent. Run nimbase commands.",
+    );
+    expect(await command("use-skill", "--name", "absent")).toBe(1);
+    expect(error.mock.calls[0][0]).toMatch(/not found/i);
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
 });

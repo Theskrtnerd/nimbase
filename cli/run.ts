@@ -1,3 +1,4 @@
+import { connector } from "./connector.js";
 import manifest from "../package.json" with { type: "json" };
 import * as fs from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -50,7 +51,7 @@ const defaults = {
   },
 };
 const usage =
-  "Usage: nimbase login [--url <address>]\n       nimbase logout\n       nimbase status\n       nimbase sync [--yes]\n       nimbase publish <name> [-m <message>] [--force]\n       nimbase --help | --version";
+  "Usage: nimbase login [--url <address>]\n       nimbase logout\n       nimbase status\n       nimbase sync [--yes]\n       nimbase publish <name> [-m <message>] [--force]\n       nimbase commands\n       nimbase <command> [--flag value]\n       nimbase --help | --version";
 type RecordEntry = {
   name: string;
   version: number;
@@ -63,11 +64,14 @@ export async function run(
 ) {
   const io = { ...defaults, ...effects };
   try {
+    const local = ["login", "logout", "publish", "sync", "status"];
+    const remoteCommand =
+      args[0] && !args[0].startsWith("-") && !local.includes(args[0]);
     const {
       values,
       positionals: [command, arg, ...extra],
     } = parseArgs({
-      args,
+      args: remoteCommand ? [args[0]] : args,
       allowPositionals: true,
       options: {
         version: { type: "boolean" },
@@ -83,7 +87,7 @@ export async function run(
       return 0;
     }
     if (
-      !["login", "logout", "publish", "sync", "status"].includes(command) ||
+      (!remoteCommand && !local.includes(command)) ||
       extra.length ||
       (command === "publish" ? !arg : arg)
     )
@@ -110,11 +114,12 @@ export async function run(
         throw new Error("Sign in first with nimbase login.");
       auth = JSON.parse(await fs.readFile(authPath, "utf8"));
     }
-    async function api(path: string, init?: RequestInit) {
+    async function request(path: string, init?: RequestInit) {
       const send = () =>
-        io.fetch(auth.address + "/api/" + path, {
+        io.fetch(auth.address + path, {
           ...init,
           headers: {
+            ...init?.headers,
             authorization: "Bearer " + auth.accessToken,
             "content-type": "application/json",
           },
@@ -144,6 +149,10 @@ export async function run(
       }
       return data;
     }
+    if (remoteCommand)
+      return await connector(command, args.slice(1), request, io.write);
+    const api = (path: string, init?: RequestInit) =>
+      request("/api/" + path, init);
     if (command === "login") {
       const s = await api("session");
       io.write(

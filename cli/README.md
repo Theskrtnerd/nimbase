@@ -31,6 +31,15 @@ nimbase sync
 
 `publish` stops if the team's copy changed since your last sync. Add `--force` to send it anyway.
 
+## Connector commands
+
+Every connector tool is also a command. Run `nimbase commands` to list them. Use `@file` to read a value from disk.
+
+```bash
+nimbase find-skills --query release
+nimbase save-skill --name release-notes --description "Write release notes" --instructions @notes.md --message "Add guide"
+```
+
 ## Licence
 
 [AGPL-3.0](https://github.com/nimbase-hq/nimbase/blob/main/LICENSE). Source at [github.com/nimbase-hq/nimbase](https://github.com/nimbase-hq/nimbase).
