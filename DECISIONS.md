@@ -81,6 +81,10 @@ Where the product and the infrastructure stand.
 - Your agents use skills you created, skills shared directly with you, your team or the workspace, and accessible skills in stacks you turned on.
 - Turning a stack off affects only you and deletes nothing.
 - A link lets anyone view and download a skill. It is off by default, needs no sign-in and never allows editing.
+- Publishing a stack link requires edit access to the stack and every current member skill. Turning it off revokes the token.
+- A stack link shows the publishing workspace name and the current stack and its skills in order.
+- Visitors can download the whole stack or a single member skill.
+- Adding a stack copies the selected skills with fresh history, skips names already taken and keeps no connection to the publisher.
 - Links cover people outside the workspace. There are no email guests for now.
 
 ## Versions

@@ -308,7 +308,7 @@ export async function detail(db: Db, p: Policy, name: string) {
     files,
   };
 }
-async function versionFiles(db: Db, id: string) {
+export async function versionFiles(db: Db, id: string) {
   return db
     .select({ path: entry.path, content: blob.content })
     .from(entry)
@@ -624,27 +624,60 @@ export async function publicSkill(db: Db, token: string) {
         .limit(1);
       if (!row) throw new SkillError(404, "Skill not found.");
       const { id, ...fields } = row;
-      const files = await versionFiles(tx, id);
-      return {
-        ...fields,
-        instructions: files
-          .find((f) => f.path === "SKILL.md")!
-          .content.replace(header, ""),
-        files,
-      };
+      return { ...fields, ...(await linkedFiles(tx, id)) };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+export async function linkedStack(tx: Db, token: string) {
+  const [row] = await tx
+    .select({
+      id: stack.id,
+      name: stack.name,
+      description: stack.description,
+      workspace: workspace.name,
+      workspaceId: workspace.id,
+      createdAt: stack.createdAt,
+    })
+    .from(stack)
+    .innerJoin(workspace, eq(workspace.id, stack.workspaceId))
+    .where(and(eq(stack.link, token), eq(workspace.publicLinks, true)));
+  if (!row) throw new SkillError(404, "This link is not available.");
+  const members = await tx
+    .selectDistinctOn([stackSkill.position], {
+      position: stackSkill.position,
+      id: version.id,
+      name: skill.name,
+      description: skill.description,
+      version: version.number,
+      createdAt: version.createdAt,
+    })
+    .from(stackSkill)
+    .innerJoin(skill, eq(skill.id, stackSkill.skillId))
+    .innerJoin(version, eq(version.skillId, skill.id))
+    .where(eq(stackSkill.stackId, row.id))
+    .orderBy(stackSkill.position, desc(version.number));
+  return { ...row, members };
+}
+export async function linkedFiles(tx: Db, id: string) {
+  const files = await versionFiles(tx, id);
+  return {
+    files,
+    instructions: files
+      .find((f) => f.path === "SKILL.md")!
+      .content.replace(header, ""),
+  };
 }
 export async function setPublicLink(
   db: Db,
   a: Access,
   name: string,
   enabled: boolean,
+  resource: typeof skill | typeof stack = skill,
 ) {
   return db.transaction(async (tx) => {
     await lockWorkspace(tx, a.workspaceId);
-    const p = await skillPermission(tx, a, name);
+    const p = await skillPermission(tx, a, name, resource);
     requireEdit(p.level);
     const [ws] = await tx
       .select()
@@ -652,15 +685,27 @@ export async function setPublicLink(
       .where(eq(workspace.id, a.workspaceId));
     if (enabled && !ws.publicLinks)
       throw new SkillError(403, "Public skill links are off.");
+    if (enabled && resource === stack) {
+      const policy = await access(tx, a);
+      const members = await tx
+        .select({ name: skill.name, level: policy.fields.access })
+        .from(stackSkill)
+        .innerJoin(skill, eq(skill.id, stackSkill.skillId))
+        .where(eq(stackSkill.stackId, p.id))
+        .orderBy(stackSkill.position);
+      const blocked = members.find((m) => m.level !== "edit");
+      if (blocked)
+        throw new SkillError(403, "You cannot publish " + blocked.name + ".");
+    }
     const [row] = await tx
-      .update(skill)
+      .update(resource)
       .set({
         link: enabled
-          ? sql`coalesce(${skill.link},${randomBytes(32).toString("base64url")})`
+          ? sql`coalesce(${resource.link},${randomBytes(32).toString("base64url")})`
           : null,
       })
-      .where(eq(skill.id, p.id))
-      .returning({ token: skill.link });
+      .where(eq(resource.id, p.id))
+      .returning({ token: resource.link });
     return row;
   });
 }

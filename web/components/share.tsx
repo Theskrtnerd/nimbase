@@ -43,6 +43,8 @@ export function Share({
   const [copied, setCopied] = useState(false);
   const navigate = useNavigate();
   const workspace = useContext(Account)!.session.workspace!;
+  const url =
+    location.origin + (resource === "skills" ? "/s/" : "/k/") + access.link;
   const action = useAction();
   function save(grants: Grant[]) {
     return action.run(async () => {
@@ -124,43 +126,63 @@ export function Share({
             />
           ))}
         </div>
-        {resource === "skills" &&
-          (access.publicLinks ?? workspace.publicLinks) !== false && (
-            <div className="border-line-soft border-t pt-2">
-              <ListRow
-                title="Anyone with the link"
-                trailing={
-                  <Menu>
-                    <MenuTrigger disabled={action.busy}>
-                      {access.link ? "Can view" : "Off"}
-                    </MenuTrigger>
-                    <MenuContent align="end">
-                      {[false, true].map((enabled) => (
-                        <MenuCheckboxItem
-                          key={String(enabled)}
-                          checked={Boolean(access.link) === enabled}
-                          onSelect={() =>
-                            action.run(async () => {
-                              const { token } = await request(
-                                "skills/" + name + "/link",
-                                z.object({ token: z.string().nullable() }),
-                                "PUT",
-                                { enabled },
-                              );
-                              setCopied(false);
-                              update({ ...access, link: token });
-                            })
-                          }
-                        >
-                          {enabled ? "Can view" : "Off"}
-                        </MenuCheckboxItem>
-                      ))}
-                    </MenuContent>
-                  </Menu>
-                }
-              />
-            </div>
-          )}
+        {(access.publicLinks ?? workspace.publicLinks) !== false && (
+          <div className="border-line-soft border-t pt-2">
+            <ListRow
+              title="Anyone with the link"
+              meta={
+                resource === "stacks" && access.link
+                  ? "Can view, download and add it to their Nimbase"
+                  : undefined
+              }
+              trailing={
+                <Menu>
+                  <MenuTrigger disabled={action.busy}>
+                    {access.link ? "Can view" : "Off"}
+                  </MenuTrigger>
+                  <MenuContent align="end">
+                    {[false, true].map((enabled) => (
+                      <MenuCheckboxItem
+                        key={String(enabled)}
+                        checked={Boolean(access.link) === enabled}
+                        onSelect={() =>
+                          action.run(async () => {
+                            const { token } = await request(
+                              resource + "/" + name + "/link",
+                              z.object({ token: z.string().nullable() }),
+                              "PUT",
+                              { enabled },
+                            );
+                            setCopied(false);
+                            update({ ...access, link: token });
+                          })
+                        }
+                      >
+                        {enabled ? "Can view" : "Off"}
+                      </MenuCheckboxItem>
+                    ))}
+                  </MenuContent>
+                </Menu>
+              }
+            />
+            {resource === "stacks" && typeof access.link === "string" && (
+              <div className="bg-code text-code-ink rounded-control flex items-center justify-between gap-2 px-3 py-1">
+                <code className="truncate">{url}</code>
+                <Button
+                  variant="bare"
+                  onClick={() =>
+                    action.run(async () => {
+                      await navigator.clipboard.writeText(url);
+                      setCopied(true);
+                    })
+                  }
+                >
+                  {copied ? "Copied" : "Copy"}
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-danger">
             {error}

@@ -6,7 +6,6 @@ Nimbase is where a team keeps its agent skills, grouped into stacks, for every a
 
 ## Next
 
-- Share a whole stack by link, to view and import.
 - Track skill usage: which skills ran, for whom, in which agent, and which nobody uses.
 
 ## Stacks

@@ -54,8 +54,12 @@ export function SessionGate({
   const [sent, setSent] = useState(false);
   const link = useAction();
   const location = useLocation();
+  const shared = /^\/k\/[A-Za-z0-9_-]+\/action\/signin$/.test(
+    location.pathname,
+  );
   const callbackURL =
     join?.callback ??
+    (shared ? location.pathname : undefined) ??
     (location.pathname === "/login" ? "/login" + location.search : "/");
   const navigate = useNavigate();
   const [session, setSession] = useState<Session>();
@@ -163,7 +167,7 @@ export function SessionGate({
                 { name },
               );
               setSession({ ...session, workspace });
-              if (!resuming) navigate("/welcome", { replace: true });
+              if (!resuming && !shared) navigate("/welcome", { replace: true });
             });
           }}
         >
@@ -181,7 +185,8 @@ export function SessionGate({
                     { id: session.offer!.id },
                   );
                   setSession({ ...session, workspace });
-                  if (!resuming) navigate("/welcome", { replace: true });
+                  if (!resuming && !shared)
+                    navigate("/welcome", { replace: true });
                 })
               }
             >

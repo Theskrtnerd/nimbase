@@ -1048,6 +1048,13 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect(await stackList(reader)).toMatchObject([{ isNew: false }]);
   expect((await reader.request(restricted)).status).toBe(200);
   await admin.request(restricted + "/access", "PUT", { grants: [] });
+  const refused = await creator.request(stackPath + "/link", "PUT", {
+    enabled: true,
+  });
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toEqual({
+    message: "You cannot publish restricted.",
+  });
   for (const member of [reader, creator]) {
     expect((await member.request(restricted)).status).toBe(404);
     expect((await member.request(restricted, "PUT", draft)).status).toBe(404);
@@ -1058,6 +1065,10 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect((await admin.request(restricted)).status).toBe(200);
   await updateStack(["guide", "extra"]);
   await stackGrants([{ ...group, level: "use" }]);
+  expect(
+    (await reader.request(stackPath + "/link", "PUT", { enabled: true }))
+      .status,
+  ).toBe(403);
   expect(await (await reader.request("stacks")).json()).toMatchObject([
     { level: "use", skillCount: 2 },
   ]);
@@ -1908,6 +1919,11 @@ test("migration keeps existing stacks on and changes the default for new stacks"
       );
     await insert("legacy");
     for (const statement of migrations[current].sql) await pg.exec(statement);
+    for (const migration of migrations.slice(current + 1))
+      for (const statement of migration.sql) await pg.exec(statement);
+    expect((await pg.query("select link from stack")).rows).toEqual([
+      { link: null },
+    ]);
     await insert("fresh");
     expect(
       (await pg.query("select name,default_on from stack order by name")).rows,
@@ -1918,4 +1934,115 @@ test("migration keeps existing stacks on and changes the default for new stacks"
   } finally {
     await pg.close();
   }
+});
+test("publishes current stack members and copies selected skills into another workspace", async () => {
+  const publisher = await person("Fern", "fern@reed.example"),
+    visitor = await person("Moss", "moss@dune.example");
+  await publisher.request("workspaces", "POST", { name: "Reed" });
+  const draft = { description: "Field notes", instructions: "Collect notes" };
+  for (const name of ["one", "two", "three", "private"])
+    await publisher.request("skills", "POST", { name, ...draft });
+  await publisher.request("stacks", "POST", {
+    name: "field",
+    description: draft.description,
+  });
+  const set = (skills: string[]) =>
+    publisher.request("stacks/field", "PUT", { skills });
+  const link = (enabled: boolean) =>
+    publisher.request("stacks/field/link", "PUT", { enabled });
+  expect(
+    await (await publisher.request("stacks/field/access")).json(),
+  ).toMatchObject({ link: null });
+  await set(["one", "two"]);
+  const { token } = await (await link(true)).json();
+  const path = "/api/public/stacks/" + token,
+    add = "imports/stack/" + token;
+  const read = (suffix = "") => app.request(path + suffix);
+  await set(["three", "two", "one"]);
+  await set(["three", "one"]);
+  expect((await read("/skills/two")).status).toBe(404);
+  const summary = (name: string) => ({
+    name,
+    description: draft.description,
+    version: 1,
+  });
+  expect(await (await read()).json()).toEqual({
+    name: "field",
+    description: draft.description,
+    workspace: "Reed",
+    updatedAt: expect.any(String),
+    skills: [summary("three"), summary("one")],
+  });
+  expect(await (await read("/skills/three")).json()).toEqual({
+    ...summary("three"),
+    createdAt: expect.any(String),
+    instructions: draft.instructions,
+    files: [{ path: "SKILL.md", content: expect.any(String) }],
+  });
+  await set(["three", "two", "one"]);
+  for (const [suffix, files] of [
+    ["/download", ["three/SKILL.md", "two/SKILL.md", "one/SKILL.md"]],
+    ["/skills/one/download", ["one/SKILL.md"]],
+  ] as const) {
+    expect(
+      Object.keys(
+        unzipSync(new Uint8Array(await (await read(suffix)).arrayBuffer())),
+      ),
+    ).toEqual(files);
+  }
+  const input = { name: "copied", names: ["one", "two", "three"] };
+  expect((await visitor.request(add, "POST", input)).status).toBe(403);
+  await visitor.request("workspaces", "POST", { name: "Dune" });
+  await visitor.request("skills", "POST", { name: "two", ...draft });
+  expect(await (await visitor.request(add)).json()).toEqual({
+    open: false,
+    local: false,
+    taken: ["two"],
+  });
+  expect(await (await publisher.request(add)).json()).toMatchObject({
+    open: true,
+    local: true,
+  });
+  expect((await publisher.request(add, "POST", input)).status).toBe(403);
+  if (db.kind !== "pglite") throw Error("Expected PGlite");
+  const pg = db.client.$client;
+  await pg.exec(
+    "alter table stack_skill add constraint fail_second_copy check (position < 1) not valid",
+  );
+  try {
+    expect((await visitor.request(add, "POST", input)).status).toBe(500);
+    expect((await visitor.request("skills/three")).status).toBe(404);
+    expect((await visitor.request("stacks/copied")).status).toBe(404);
+  } finally {
+    await pg.exec("alter table stack_skill drop constraint fail_second_copy");
+  }
+  expect(await (await visitor.request(add, "POST", input)).json()).toEqual({
+    stack: "copied",
+    skipped: ["two"],
+  });
+  expect(await (await visitor.request("stacks/copied")).json()).toMatchObject({
+    skills: [{ name: "three" }, { name: "one" }],
+  });
+  expect(
+    await (await visitor.request("skills/one/versions")).json(),
+  ).toMatchObject([{ number: 1, message: "Copied from Reed / field" }]);
+  expect((await publisher.request("stacks/copied")).status).toBe(404);
+  expect(
+    (await visitor.request(add, "POST", { ...input, name: "empty" })).status,
+  ).toBe(409);
+  expect((await visitor.request("stacks/empty")).status).toBe(404);
+  for (let i = 0; i < 7; i++)
+    expect((await visitor.request(add, "POST", input)).status).toBe(409);
+  expect((await visitor.request(add, "POST", input)).status).toBe(429);
+  await publisher.request("workspace", "PATCH", { publicLinks: false });
+  const absent = await app.request("/api/public/stacks/missing");
+  const message = await absent.json();
+  expect((await read()).status).toBe(404);
+  expect(await (await read()).json()).toEqual(message);
+  await publisher.request("workspace", "PATCH", { publicLinks: true });
+  expect((await read()).ok).toBe(true);
+  await link(false);
+  expect((await read()).status).toBe(404);
+  expect(await (await read()).json()).toEqual(message);
+  expect((await (await link(true)).json()).token).not.toBe(token);
 });

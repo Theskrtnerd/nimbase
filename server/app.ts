@@ -40,6 +40,9 @@ import {
   history,
   historyVersion,
   publicSkill,
+  linkedFiles,
+  versionFiles,
+  linkedStack,
   setPublicLink,
   skillPermission,
   requireEdit,
@@ -319,6 +322,61 @@ export function createApp(
   app.get("/api/public/skills/:token/download", async (c) =>
     download(await publicSkill(db, c.req.param("token"))),
   );
+  for (const suffix of [
+    "",
+    "/download",
+    "/skills/:member",
+    "/skills/:member/download",
+  ]) {
+    app.get("/api/public/stacks/:token" + suffix, async (c) =>
+      db.transaction(
+        async (tx) => {
+          const source = await linkedStack(tx, c.req.param("token")!);
+          const { name, description, workspace, members } = source;
+          const member = c.req.param("member");
+          if (member) {
+            const row = members.find((m) => m.name === member);
+            if (!row) throw new SkillError(404, "This link is not available.");
+            const value = {
+              name: row.name,
+              description: row.description,
+              version: row.version,
+              createdAt: row.createdAt,
+              ...(await linkedFiles(tx, row.id)),
+            };
+            return suffix.endsWith("/download")
+              ? download(value)
+              : c.json(value);
+          }
+          if (suffix)
+            return archive(
+              name,
+              await Promise.all(
+                members.map(async (m) => ({
+                  name: m.name,
+                  files: await versionFiles(tx, m.id),
+                })),
+              ),
+            );
+          return c.json({
+            name,
+            description,
+            workspace,
+            updatedAt: members.reduce(
+              (last, m) => (m.createdAt > last ? m.createdAt : last),
+              source.createdAt,
+            ),
+            skills: members.map((m) => ({
+              name: m.name,
+              description: m.description,
+              version: m.version,
+            })),
+          });
+        },
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+      ),
+    );
+  }
   app.use("/api/*", async (c, next) => {
     const login = await auth.api.getSession({ headers: c.req.raw.headers });
     const origin = c.req.header("origin");
@@ -1326,9 +1384,11 @@ export function createApp(
     });
   for (const route of [
     "/api/imports/github*",
+    "/api/imports/stack/:token",
     "/api/stacks/:name/update-from-origin*",
   ])
     app.use(route, async (c, next) => {
+      if (c.req.method === "GET") return next();
       const now = Date.now(),
         key = "github-import:" + c.get("userId");
       const expired = sql`${rateLimit.lastRequest} <= ${now - 60000}`;
@@ -1372,6 +1432,85 @@ export function createApp(
     if (!row) throw new SkillError(409, "Choose another stack name.");
     return row;
   }
+  app.on(["GET", "POST"], "/api/imports/stack/:token", async (c) => {
+    const a = c.get("access");
+    return db.transaction(
+      async (tx) => {
+        await lockWorkspace(tx, a.workspaceId);
+        const source = await linkedStack(tx, c.req.param("token"));
+        const names = source.members.map((m) => m.name);
+        const taken = (
+          await tx
+            .select({ name: skill.name })
+            .from(skill)
+            .where(
+              and(
+                eq(skill.workspaceId, a.workspaceId),
+                inArray(skill.name, names),
+              ),
+            )
+        ).map((s) => s.name);
+        const local = source.workspaceId === a.workspaceId;
+        if (c.req.method === "GET") {
+          const policy = await access(tx, a, stack);
+          const open =
+            local &&
+            (
+              await tx
+                .select({ id: stack.id })
+                .from(stack)
+                .where(and(eq(stack.id, source.id), policy.scope))
+            ).length > 0;
+          return c.json({ taken, open, local });
+        }
+        if (local) throw new SkillError(403, "Choose a different workspace.");
+        const input = await body(
+          c,
+          z.object({
+            name: api.skillName,
+            names: z.array(api.skillName).min(1),
+          }),
+        );
+        const selected = source.members.filter(
+          (m) => input.names.includes(m.name) && !taken.includes(m.name),
+        );
+        if (!selected.length)
+          throw new SkillError(409, "No skills available to add.");
+        const created = await createStack(tx, a, {
+          name: input.name,
+          description: source.description,
+        });
+        for (const [position, m] of selected.entries()) {
+          const files = await versionFiles(tx, m.id);
+          await saveSkill(tx, a, m.name, {
+            kind: "files",
+            files,
+            createOnly: true,
+            message: "Copied from " + source.workspace + " / " + source.name,
+          });
+          const [added] = await tx
+            .select({ id: skill.id })
+            .from(skill)
+            .where(
+              and(eq(skill.workspaceId, a.workspaceId), eq(skill.name, m.name)),
+            );
+          await tx
+            .insert(stackSkill)
+            .values({ stackId: created.id, skillId: added.id, position });
+        }
+        return c.json(
+          {
+            stack: created.name,
+            skipped: input.names.filter(
+              (n) => !selected.some((m) => m.name === n),
+            ),
+          },
+          201,
+        );
+      },
+      { isolationLevel: "repeatable read" },
+    );
+  });
   for (const preview of [true, false])
     app.post("/api/imports/github" + (preview ? "/preview" : ""), async (c) => {
       const input = await body(
@@ -1733,22 +1872,20 @@ export function createApp(
             return permission
               ? api.skillAccess.parse({
                   ...permission,
-                  ...(resource === skill
-                    ? { publicLinks: ws.publicLinks }
-                    : {}),
+                  publicLinks: ws.publicLinks,
                   grants,
-                  ...(resource === skill && ws.publicLinks
+                  ...(ws.publicLinks
                     ? (
                         await tx
                           .select({
                             link: permission.canChangeAccess
-                              ? skill.link
+                              ? resource.link
                               : sql<
                                   true | null
-                                >`case when ${skill.link} is not null then true end`,
+                                >`case when ${resource.link} is not null then true end`,
                           })
-                          .from(skill)
-                          .where(eq(skill.id, id))
+                          .from(resource)
+                          .where(eq(resource.id, id))
                       )[0]
                     : {}),
                 })
@@ -1813,11 +1950,17 @@ export function createApp(
       }),
     ),
   );
-  app.put("/api/skills/:name/link", async (c) => {
-    const a = c.get("access"),
-      { enabled } = await body(c, z.object({ enabled: z.boolean() }));
-    return c.json(await setPublicLink(db, a, c.req.param("name"), enabled));
-  });
+  for (const resource of [skill, stack])
+    app.put(
+      resource === skill ? "/api/skills/:name/link" : "/api/stacks/:name/link",
+      async (c) => {
+        const a = c.get("access"),
+          { enabled } = await body(c, z.object({ enabled: z.boolean() }));
+        return c.json(
+          await setPublicLink(db, a, c.req.param("name"), enabled, resource),
+        );
+      },
+    );
   app.get("/api/stacks", async (c) =>
     c.json(
       await db.transaction(

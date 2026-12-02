@@ -1,0 +1,273 @@
+import { useState } from "react";
+import { Link, Navigate, useParams } from "react-router";
+import { z } from "zod";
+import { session } from "../../shared/skills";
+import { request, useResource, ago } from "../lib/api";
+import { useAction } from "../lib/action";
+import { Button } from "../components/ui/button";
+import { Card } from "../components/ui/card";
+import { Dialog, DialogContent, DialogFooter } from "../components/ui/dialog";
+import { Input } from "../components/ui/input";
+import { SkillChecklistRow } from "../components/import-skill";
+import { Files, publicSkill } from "./skill";
+const memberSchema = publicSkill.pick({
+  name: true,
+  description: true,
+  version: true,
+});
+const schema = z.object({
+  name: z.string(),
+  description: z.string(),
+  workspace: z.string(),
+  updatedAt: z.string(),
+  skills: z.array(memberSchema),
+});
+const preview = z.object({
+  open: z.boolean(),
+  local: z.boolean(),
+  taken: z.array(z.string()),
+});
+const unavailable = (
+  <main className="grid min-h-[80dvh] place-content-center gap-2 text-center">
+    <h1 className="text-title font-semibold">This link is not available</h1>
+    <p>It was turned off or has expired.</p>
+  </main>
+);
+export default function PublicStack({ resume = false }: { resume?: boolean }) {
+  const { token, member } = useParams();
+  if (resume) return <Navigate to={"/k/" + token} replace />;
+  return <Page key={token + "/" + member} token={token!} member={member} />;
+}
+function Page({ token, member }: { token: string; member?: string }) {
+  const path = "public/stacks/" + token,
+    base = "/k/" + token;
+  const { data, error } = useResource(path, schema);
+  const account = useResource("session", session).data;
+  const workspace = account?.workspace;
+  const index = data?.skills.findIndex((s) => s.name === member) ?? -1;
+  return (
+    <>
+      <header className="flex h-14 items-center gap-3 px-6">
+        <Link to="/" className="mr-auto flex items-center gap-2 font-semibold">
+          <img alt="" src="/mark.svg" className="size-5" />
+          Nimbase
+        </Link>
+        {account?.user && (
+          <span className="text-ink-faint">
+            {account.user.name}
+            {workspace && " · " + workspace.name}
+          </span>
+        )}
+        <Link to={account?.user ? "/" : base + "/action/signin"}>
+          {account?.user ? "Open Nimbase" : "Sign in"}
+        </Link>
+      </header>
+      {error || (data && member && index < 0)
+        ? unavailable
+        : data && (
+            <main className="mx-auto max-w-4xl space-y-5 px-6 py-12">
+              {member ? (
+                <>
+                  <nav>
+                    <Link to={base}>{data.name}</Link> / {member}
+                  </nav>
+                  <Member
+                    path={path + "/skills/" + member}
+                    position={
+                      index +
+                      1 +
+                      " of " +
+                      data.skills.length +
+                      " in " +
+                      data.name
+                    }
+                  />
+                </>
+              ) : (
+                <>
+                  <section className="space-y-1">
+                    <p className="text-ink-faint">
+                      Published by {data.workspace}
+                    </p>
+                    <h1 className="font-mono text-2xl font-semibold">
+                      {data.name}
+                    </h1>
+                    <p>{data.description}</p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="text-ink-faint mr-auto">
+                        {data.skills.length} skills · Updated{" "}
+                        {ago(data.updatedAt)}
+                      </span>
+                      <Download path={path} />
+                      {workspace ? (
+                        <Add
+                          token={token}
+                          data={data}
+                          workspace={workspace.name}
+                        />
+                      ) : (
+                        <Button variant="primary" asChild>
+                          <Link to={base + "/action/signin"}>
+                            Add to Nimbase
+                          </Link>
+                        </Button>
+                      )}
+                    </div>
+                  </section>
+                  <Card className="overflow-hidden">
+                    <table className="w-full text-left [&_td]:px-4 [&_th]:px-4 [&_tr]:h-10">
+                      <thead className="text-ink-faint">
+                        <tr>
+                          <th>Skill</th>
+                          <th>What it does</th>
+                          <th>Version</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.skills.map((s) => (
+                          <tr
+                            key={s.name}
+                            className="border-line-soft hover:bg-sub relative border-t"
+                          >
+                            <td className="font-mono">
+                              <Link
+                                className="after:absolute after:inset-0"
+                                to={base + "/" + s.name}
+                              >
+                                {s.name}
+                              </Link>
+                            </td>
+                            <td>{s.description}</td>
+                            <td>v{s.version}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </Card>
+                </>
+              )}
+            </main>
+          )}
+    </>
+  );
+}
+function Download({ path }: { path: string }) {
+  return (
+    <Button asChild>
+      <a download href={"/api/" + path + "/download"}>
+        Download
+      </a>
+    </Button>
+  );
+}
+function Member({ path, position }: { path: string; position: string }) {
+  const { data, error } = useResource(path, publicSkill);
+  return error
+    ? unavailable
+    : data && (
+        <>
+          <h1 className="text-title font-mono font-semibold">{data.name}</h1>
+          <p>{data.description}</p>
+          <div className="flex items-center justify-between">
+            <span>
+              v{data.version} · {position}
+            </span>
+            <Download path={path} />
+          </div>
+          <div className="grid gap-3">
+            <Files data={data} />
+          </div>
+        </>
+      );
+}
+function Add({
+  token,
+  data,
+  workspace,
+}: {
+  token: string;
+  data: z.infer<typeof schema>;
+  workspace: string;
+}) {
+  const path = "imports/stack/" + token;
+  const { data: info, error } = useResource(path, preview);
+  const [names, select] = useState<string[]>([]),
+    [name, rename] = useState(data.name),
+    [open, show] = useState(false);
+  const action = useAction();
+  if (error) return <span role="alert">{error}</span>;
+  if (info?.local)
+    return info.open ? (
+      <Button asChild>
+        <Link to={"/stacks/" + data.name}>Open stack</Link>
+      </Button>
+    ) : null;
+  return (
+    <>
+      <Button
+        variant="primary"
+        disabled={!info}
+        onClick={() => {
+          select(
+            data.skills
+              .map((s) => s.name)
+              .filter((n) => !info?.taken.includes(n)),
+          );
+          show(true);
+        }}
+      >
+        Add to {workspace}
+      </Button>
+      <Dialog open={open} onOpenChange={show}>
+        <DialogContent title={"Add to " + workspace}>
+          <label>
+            Stack name
+            <Input value={name} onChange={(e) => rename(e.target.value)} />
+          </label>
+          <div className="max-h-[50dvh] overflow-auto">
+            {data.skills.map((s) => (
+              <SkillChecklistRow
+                key={s.name}
+                skill={s}
+                available={!info?.taken.includes(s.name)}
+                busy={action.busy}
+                checked={names.includes(s.name)}
+                label={info?.taken.includes(s.name) ? "Name taken" : undefined}
+                onToggle={(on) =>
+                  select(
+                    on ? [...names, s.name] : names.filter((n) => n !== s.name),
+                  )
+                }
+              />
+            ))}
+          </div>
+          {action.error && <p role="alert">{action.error}</p>}
+          <DialogFooter className="justify-end gap-2">
+            <Button onClick={() => show(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={action.busy || !names.length || !name}
+              onClick={() =>
+                action.run(async () => {
+                  const result = await request(
+                    path,
+                    z.object({ stack: z.string() }),
+                    "POST",
+                    { name, names },
+                  );
+                  location.assign("/stacks/" + result.stack);
+                })
+              }
+            >
+              {action.busy
+                ? "Adding…"
+                : "Add " +
+                  names.length +
+                  (names.length === 1 ? " skill" : " skills")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

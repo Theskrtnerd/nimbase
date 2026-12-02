@@ -13,6 +13,7 @@ import { People } from "./pages/people";
 import { Integrations } from "./pages/integrations";
 import { Settings } from "./pages/settings";
 const Skill = lazy(() => import("./pages/skill"));
+const PublicStack = lazy(() => import("./pages/public-stack"));
 const PublicSkill = lazy(async () => ({
   default: (await import("./pages/skill")).PublicSkill,
 }));
@@ -69,6 +70,20 @@ export function App() {
           </Suspense>
         }
       />
+      <Route
+        path="/k/:token/:member?"
+        element={
+          <Suspense>
+            <PublicStack />
+          </Suspense>
+        }
+      />
+      <Route element={<SessionGate />}>
+        <Route
+          path="/k/:token/action/signin"
+          element={<PublicStack resume />}
+        />
+      </Route>
       <Route path="/join/:token" element={<JoinGate />} />
       <Route element={<SessionGate />}>
         <Route path="/welcome" element={<Welcome />} />

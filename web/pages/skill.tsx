@@ -287,7 +287,7 @@ function Detail({ name }: { name: string }) {
   );
 }
 
-const publicSkill = skillDetail.pick({
+export const publicSkill = skillDetail.pick({
   name: true,
   description: true,
   version: true,
@@ -295,7 +295,7 @@ const publicSkill = skillDetail.pick({
   instructions: true,
   files: true,
 });
-function Files({
+export function Files({
   data,
 }: {
   data: Pick<z.infer<typeof publicSkill>, "instructions" | "files">;

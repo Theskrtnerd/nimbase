@@ -449,6 +449,7 @@ export const stack = pgTable(
     folder: text(),
     problems: text(),
     syncedAt: time("synced_at"),
+    link: text().unique(),
     defaultOn: boolean("default_on").notNull().default(false),
     workspaceId: workspaceRef(),
     name: text().notNull(),

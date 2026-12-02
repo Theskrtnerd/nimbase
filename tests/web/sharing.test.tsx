@@ -537,7 +537,15 @@ test("creates a stack, adds skills, shares it and deletes it", async () => {
   );
   await user.click(await button("Share"));
   await screen.findByRole("dialog", { name: "Share bundle" });
-  expect(screen.queryByText("Anyone with the link")).toBeNull();
+  routes["PUT stacks/bundle/link"] = { token: "sample" };
+  await user.click(await button("Off"));
+  await user.click(
+    await screen.findByRole("menuitemcheckbox", { name: "Can view" }),
+  );
+  await user.click(await button("Copy"));
+  expect(await navigator.clipboard.readText()).toBe(
+    location.origin + "/k/sample",
+  );
   await user.click(await button("Done"));
   await user.click(await button("More"));
   await user.click(
@@ -1237,4 +1245,47 @@ test("shows the connected stack source, skipped folder and read-only membership"
     "Check for updates",
   ])
     expect(screen.queryByRole("button", { name })).toBeNull();
+});
+const publishedStack = {
+  name: "bundle",
+  description: "Field notes",
+  workspace: "Glen",
+  updatedAt: detail.createdAt,
+  skills: [detail, { ...detail, name: "notes" }],
+};
+test("reads a public stack and member while signed out", async () => {
+  const { user } = open("/k/sample", {
+    session: { ...session, user: null, workspace: null },
+    "public/stacks/sample": publishedStack,
+    "public/stacks/sample/skills/review": detail,
+  });
+  expect(await screen.findByText("Published by Glen")).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Add to Nimbase" }).getAttribute("href"),
+  ).toBe("/k/sample/action/signin");
+  await user.click(screen.getByRole("link", { name: "review" }));
+  expect(await screen.findByText("Review")).toBeTruthy();
+  expect(screen.getByText("v1 · 1 of 2 in bundle")).toBeTruthy();
+});
+test("confirms selected skills and skips taken names", async () => {
+  const { user } = open("/k/sample", {
+    "public/stacks/sample": publishedStack,
+    "imports/stack/sample": { taken: ["review"], open: false, local: false },
+  });
+  await user.click(await button("Add to Vale"));
+  expect(screen.getByText("Name taken")).toBeTruthy();
+  expect(
+    (screen.getByRole("checkbox", { name: /review/ }) as HTMLInputElement)
+      .disabled,
+  ).toBe(true);
+  await button("Add 1 skill");
+  await user.click(screen.getByRole("checkbox", { name: /notes/ }));
+  expect(((await button("Add 0 skills")) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+});
+test("shows the unavailable stack page", async () => {
+  open("/k/gone", { "public/stacks/gone": Response.json({}, { status: 404 }) });
+  expect(await screen.findByText("This link is not available")).toBeTruthy();
+  expect(screen.getByText("It was turned off or has expired.")).toBeTruthy();
 });
