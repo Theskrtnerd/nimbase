@@ -28,6 +28,7 @@ import {
   MenuRadioItem,
   MenuSeparator,
 } from "../components/ui/menu";
+import { Tooltip } from "../components/ui/tooltip";
 import { Segmented } from "../components/ui/segmented";
 import {
   Sidebar,
@@ -221,6 +222,12 @@ export default function Components() {
       </Section>
       <Section title="Input">
         <Input aria-label="Email" placeholder="Email" />
+      </Section>
+      <Section title="Tooltip">
+        <Tooltip
+          label="About public skill links"
+          text="People can turn on a link that lets anyone view a skill without signing in."
+        />
       </Section>
       <Section title="Segmented">
         <Segmented

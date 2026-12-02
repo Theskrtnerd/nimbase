@@ -1,3 +1,4 @@
+import { Textarea } from "./ui/textarea";
 import { z } from "zod";
 import { NewStack, stackList } from "../pages/stack";
 import { agents } from "../../shared/skills";
@@ -26,6 +27,7 @@ import {
   ChevronsUpDown,
   Contact,
   Monitor,
+  MessageSquare,
   Sun,
   Moon,
   LogOut,
@@ -59,7 +61,48 @@ export const workspace = [
   ["/settings", "Settings", Settings],
 ] as const;
 
+function Feedback({ close }: { close: () => void }) {
+  const [message, setMessage] = useState("");
+  const action = useAction();
+  return (
+    <Dialog open onOpenChange={close}>
+      <DialogContent
+        title="Feedback"
+        className="top-[min(10rem,18vh)] translate-y-0"
+      >
+        <Textarea
+          className="h-42"
+          aria-label="Feedback"
+          placeholder="What should we fix or add?"
+          value={message}
+          maxLength={4000}
+          onChange={(e) => setMessage(e.target.value)}
+        />
+        {action.error && (
+          <p role="alert" className="text-danger">
+            {action.error}
+          </p>
+        )}
+        <DialogFooter className="justify-end">
+          <Button
+            variant="primary"
+            disabled={!message.trim() || action.busy}
+            onClick={() =>
+              action.run(async () => {
+                await request("feedback", z.null(), "POST", { message });
+                close();
+              })
+            }
+          >
+            Send
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 export function AppShell() {
+  const [feedback, setFeedback] = useState(false);
   const theme = useTheme();
   const account = useContext(Account)!;
   const [open, setOpen] = useState(
@@ -197,6 +240,16 @@ export function AppShell() {
           </SidebarGroup>
         </nav>
         <SidebarFooter>
+          <SidebarItem asChild icon={<MessageSquare />}>
+            <Button
+              variant="bare"
+              className="w-full justify-start font-normal"
+              {...rail("Feedback")}
+              onClick={() => setFeedback(true)}
+            >
+              {open && "Feedback"}
+            </Button>
+          </SidebarItem>
           <Menu>
             <MenuTrigger asChild>
               <Button
@@ -268,6 +321,7 @@ export function AppShell() {
           </Menu>
         </SidebarFooter>
       </Sidebar>
+      {feedback && <Feedback close={() => setFeedback(false)} />}
       {creating && (
         <NewStack refresh={refreshStacks} close={() => create(false)} />
       )}

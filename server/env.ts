@@ -13,6 +13,7 @@ export const envSchema = z
     TRUST_PROXY: optional,
     RESEND_API_KEY: optional,
     EMAIL_FROM: optional,
+    FEEDBACK_EMAIL: z.email().or(z.literal("")).optional(),
     TERMS_URL: optionalUrl,
     PRIVACY_URL: optionalUrl,
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),

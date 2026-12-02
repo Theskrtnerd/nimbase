@@ -175,64 +175,67 @@ export function Share({
             />
           ))}
         </div>
-        {resource === "skills" && (
-          <div className="border-line-soft border-t pt-2">
-            <ListRow
-              title="Anyone with the link"
-              trailing={
-                <Menu>
-                  <MenuTrigger disabled={action.busy}>
-                    {access.link ? "Can view" : "Off"}
-                  </MenuTrigger>
-                  <MenuContent align="end">
-                    {[false, true].map((enabled) => (
-                      <MenuCheckboxItem
-                        key={String(enabled)}
-                        checked={Boolean(access.link) === enabled}
-                        onSelect={() =>
-                          action.run(async () => {
-                            const { token } = await request(
-                              "skills/" + name + "/link",
-                              z.object({ token: z.string().nullable() }),
-                              "PUT",
-                              { enabled },
-                            );
-                            setCopied(false);
-                            update({ ...access, link: token });
-                          })
-                        }
-                      >
-                        {enabled ? "Can view" : "Off"}
-                      </MenuCheckboxItem>
-                    ))}
-                  </MenuContent>
-                </Menu>
-              }
-            />
-          </div>
-        )}
+        {resource === "skills" &&
+          (access.publicLinks ?? workspace.publicLinks) !== false && (
+            <div className="border-line-soft border-t pt-2">
+              <ListRow
+                title="Anyone with the link"
+                trailing={
+                  <Menu>
+                    <MenuTrigger disabled={action.busy}>
+                      {access.link ? "Can view" : "Off"}
+                    </MenuTrigger>
+                    <MenuContent align="end">
+                      {[false, true].map((enabled) => (
+                        <MenuCheckboxItem
+                          key={String(enabled)}
+                          checked={Boolean(access.link) === enabled}
+                          onSelect={() =>
+                            action.run(async () => {
+                              const { token } = await request(
+                                "skills/" + name + "/link",
+                                z.object({ token: z.string().nullable() }),
+                                "PUT",
+                                { enabled },
+                              );
+                              setCopied(false);
+                              update({ ...access, link: token });
+                            })
+                          }
+                        >
+                          {enabled ? "Can view" : "Off"}
+                        </MenuCheckboxItem>
+                      ))}
+                    </MenuContent>
+                  </Menu>
+                }
+              />
+            </div>
+          )}
         {error && (
           <p role="alert" className="text-danger">
             {error}
           </p>
         )}
         <DialogFooter className="justify-end">
-          {resource === "skills" && typeof access.link === "string" && (
-            <Button
-              className="mr-auto"
-              onClick={() =>
-                action.run(async () => {
-                  await navigator.clipboard.writeText(
-                    location.origin + "/s/" + access.link,
-                  );
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1600);
-                })
-              }
-            >
-              {copied ? "Copied" : "Copy link"}
-            </Button>
-          )}
+          {resource === "skills" &&
+            (access.publicLinks ?? workspace.publicLinks) !== false &&
+            typeof access.link === "string" && (
+              <Button
+                className="mr-auto"
+                onClick={() =>
+                  action.run(async () => {
+                    await navigator.clipboard.writeText(
+                      location.origin + "/s/" + access.link,
+                    );
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1600);
+                  })
+                }
+              >
+                {copied ? "Copied" : "Copy link"}
+              </Button>
+            )}
           <Button disabled={action.busy} onClick={close}>
             Done
           </Button>

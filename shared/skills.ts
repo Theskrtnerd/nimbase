@@ -72,6 +72,8 @@ export const named = z.object({
 });
 export const createWorkspace = named.extend({ name: named.shape.name.max(60) });
 export const workspace = named.extend({
+  joinDomain: z.string().nullable().optional(),
+  publicLinks: z.boolean().optional(),
   id: z.string(),
   role: z.enum(["admin", "member"]),
 });
@@ -91,6 +93,7 @@ export const session = z.object({
     .object({ id: z.string(), name: z.string(), email: z.email() })
     .nullable(),
   workspace: workspace.nullable(),
+  offer: named.extend({ id: z.string() }).nullable().optional(),
   emailLink: z.enum(["email", "log"]),
   devSignIn: z.boolean(),
   providers: z.array(z.enum(["github", "google"])),
@@ -139,6 +142,7 @@ export const invites = z.object({
 export const inviteResult = invites.extend({ unsent: z.array(z.string()) });
 export const invitePreview = z.object({ workspace: z.string() });
 export const skillAccess = z.object({
+  publicLinks: z.boolean().optional(),
   link: z
     .union([z.string(), z.literal(true)])
     .nullable()

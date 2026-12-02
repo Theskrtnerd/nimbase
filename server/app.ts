@@ -1,4 +1,6 @@
+import { deleteAccount, workspaceFiles, discardUnused } from "./settings.js";
 import { publicArchive } from "./public-import.js";
+import { recordFeedback, feedbackMessage } from "./feedback.js";
 import { rateLimit } from "./db/schema.js";
 import { github, installState, validState, matches } from "./github.js";
 import { syncRepo, disconnectRepo } from "./github-sync.js";
@@ -37,6 +39,7 @@ import {
   history,
   historyVersion,
   publicSkill,
+  setPublicLink,
   skillPermission,
   requireEdit,
   requireLocal,
@@ -45,6 +48,7 @@ import {
   listSkills,
   skillSummaries,
   readSkill,
+  detail as skillDetail,
   saveSkill,
   SkillError,
   type Access,
@@ -73,9 +77,30 @@ export function createApp(
       connector: Awaited<ReturnType<typeof connector>>;
     };
   }>();
+  async function domainOffer(tx: Db, uid: string) {
+    const [offer] = await tx
+      .select({
+        id: workspace.id,
+        name: workspace.name,
+        publicLinks: workspace.publicLinks,
+      })
+      .from(user)
+      .innerJoin(
+        workspace,
+        sql`${workspace.joinDomain}=lower(split_part(${user.email},'@',2))`,
+      )
+      .where(and(eq(user.id, uid), eq(user.emailVerified, true)));
+    return offer ?? null;
+  }
   async function currentWorkspace(userId: string) {
     const [row] = await db
-      .select({ id: workspace.id, name: workspace.name, role: membership.role })
+      .select({
+        id: workspace.id,
+        name: workspace.name,
+        joinDomain: workspace.joinDomain,
+        publicLinks: workspace.publicLinks,
+        role: membership.role,
+      })
       .from(workspace)
       .innerJoin(membership, eq(workspace.id, membership.workspaceId))
       .where(eq(membership.userId, userId));
@@ -201,7 +226,7 @@ export function createApp(
     await db.execute(sql`select 1`);
     return c.json({ ok: true, database: database.kind } satisfies Health);
   });
-  app.route("/", connectorRoutes(database, auth, currentWorkspace));
+  app.route("/", connectorRoutes(database, auth, currentWorkspace, sender));
   app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
   app.get("/api/session", async (c) => {
     const login = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -213,6 +238,7 @@ export function createApp(
         .where(eq(user.id, c.get("userId")));
       account = row;
     }
+    const current = account ? await currentWorkspace(account.id) : null;
     return c.json(
       api.session.parse({
         githubEnabled: Boolean(env.GITHUB_APP_ID),
@@ -221,7 +247,9 @@ export function createApp(
             ? { terms: env.TERMS_URL, privacy: env.PRIVACY_URL }
             : null,
         user: account ?? null,
-        workspace: account ? await currentWorkspace(account.id) : null,
+        workspace: current,
+        offer:
+          account && !current ? await domainOffer(db, account.id) : undefined,
         devSignIn: auth.options.plugins.some(
           (plugin) => plugin.id === "nimbase-dev-sign-in",
         ),
@@ -248,16 +276,27 @@ export function createApp(
     name: string;
     files: { path: string; content: string }[];
   }) {
+    return archive(value.name, [value]);
+  }
+  function archive(
+    filename: string,
+    skills: { name: string; files: { path: string; content: string }[] }[],
+  ) {
     const archive = zipSync(
       Object.fromEntries(
-        value.files.map((f) => [value.name + "/" + f.path, strToU8(f.content)]),
+        skills.flatMap((value) =>
+          value.files.map((f) => [
+            value.name + "/" + f.path,
+            strToU8(f.content),
+          ]),
+        ),
       ),
       { level: 0 },
     );
     return new Response(new Uint8Array(archive), {
       headers: {
         "Content-Type": "application/zip",
-        "Content-Disposition": 'attachment; filename="' + value.name + '.zip"',
+        "Content-Disposition": 'attachment; filename="' + filename + '.zip"',
       },
     });
   }
@@ -852,7 +891,7 @@ export function createApp(
           .from(membership)
           .where(eq(membership.userId, uid));
         if (member?.workspaceId === dest.id)
-          return { id: dest.id, name: dest.name, role: member.role };
+          return api.workspace.parse({ ...dest, role: member.role });
         if (member) {
           const [old] = await tx
             .select()
@@ -884,7 +923,7 @@ export function createApp(
         await tx
           .insert(membership)
           .values({ workspaceId: dest.id, userId: uid, role: "member" });
-        return { id: dest.id, name: dest.name, role: "member" };
+        return api.workspace.parse({ ...dest, role: "member" });
       }),
     ),
   );
@@ -946,19 +985,137 @@ export function createApp(
     });
     return result ? c.json(result) : c.body(null, 204);
   });
-  app.patch("/api/workspace", async (c) => {
+  app.post("/api/feedback", async (c) => {
+    const { message } = await body(c, z.object({ message: feedbackMessage }));
+    const userId = c.get("userId"),
+      ws = await currentWorkspace(userId);
+    if (!ws) throw new SkillError(403, "Join a workspace first.");
+    await recordFeedback(
+      db,
+      { userId, workspaceId: ws.id },
+      null,
+      message,
+      sender,
+    );
+    return c.body(null, 204);
+  });
+  app.patch("/api/account", async (c) => {
     const { name } = await body(c, api.createWorkspace);
+    await db
+      .update(user)
+      .set({ name })
+      .where(eq(user.id, c.get("userId")));
+    return c.json({ name });
+  });
+  app.post("/api/workspaces/join", async (c) => {
+    const { id } = await body(c, z.object({ id: z.string() })),
+      uid = c.get("userId");
     return c.json(
       await db.transaction(async (tx) => {
-        const { workspaceId: id, role } = await memberContext(
-          tx,
-          c.get("userId"),
-          true,
-        );
-        await tx.update(workspace).set({ name }).where(eq(workspace.id, id));
-        return { id, name, role };
+        await lockWorkspace(tx, id);
+        const offer = await domainOffer(tx, uid);
+        if (!offer || offer.id !== id)
+          throw new SkillError(403, "Workspace unavailable.");
+        const [joined] = await tx
+          .insert(membership)
+          .values({ workspaceId: id, userId: uid, role: "member" })
+          .onConflictDoNothing()
+          .returning();
+        if (!joined)
+          throw new SkillError(409, "You already belong to a workspace.");
+        return { ...offer, role: joined.role };
       }),
     );
+  });
+  app.patch("/api/workspace", async (c) => {
+    const settings = await body(
+      c,
+      api.createWorkspace
+        .partial()
+        .extend({
+          joinDomain: z.string().trim().toLowerCase().optional(),
+          publicLinks: z.boolean().optional(),
+        })
+        .strict()
+        .refine((v) => Object.keys(v).length > 0),
+    );
+    return c.json(
+      await db.transaction(async (tx) => {
+        const m = await memberContext(tx, c.get("userId"), true);
+        if (settings.joinDomain) {
+          const [person] = await tx
+            .select()
+            .from(user)
+            .where(eq(user.id, m.userId));
+          const refused =
+            "gmail.com googlemail.com outlook.com hotmail.com live.com yahoo.com icloud.com me.com proton.me protonmail.com aol.com gmx.com mail.com zoho.com yandex.com qq.com 163.com".split(
+              " ",
+            );
+          if (
+            !person.emailVerified ||
+            person.email.split("@")[1]?.toLowerCase() !== settings.joinDomain ||
+            refused.includes(settings.joinDomain)
+          )
+            throw new SkillError(400, "Use your verified work email domain.");
+        }
+        try {
+          const [row] = await tx
+            .update(workspace)
+            .set({
+              ...settings,
+              joinDomain:
+                settings.joinDomain === "" ? null : settings.joinDomain,
+            })
+            .where(eq(workspace.id, m.workspaceId))
+            .returning();
+          return api.workspace.parse({ ...row, role: m.role });
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            (error.cause as { code?: string })?.code === "23505"
+          )
+            throw new SkillError(409, "Domain already in use.");
+          throw error;
+        }
+      }),
+    );
+  });
+  app.get("/api/workspace/export", async (c) =>
+    db.transaction(async (tx) => {
+      const m = await memberContext(tx, c.get("userId"), true),
+        a = { workspaceId: m.workspaceId, userId: m.userId };
+      const names = await tx
+        .select({ name: skill.name })
+        .from(skill)
+        .where(eq(skill.workspaceId, m.workspaceId));
+      const skills = [];
+      const permission = await access(tx, a);
+      for (const { name } of names)
+        skills.push(await skillDetail(tx, permission, name));
+      return archive("skills", skills);
+    }),
+  );
+  app.delete("/api/workspace", async (c) => {
+    const { name } = await body(c, z.object({ name: z.string() }));
+    await db.transaction(async (tx) => {
+      const m = await memberContext(tx, c.get("userId"), true);
+      const hashes = await workspaceFiles(tx, m.workspaceId);
+      const removed = await tx
+        .delete(workspace)
+        .where(and(eq(workspace.id, m.workspaceId), eq(workspace.name, name)))
+        .returning();
+      if (!removed.length)
+        throw new SkillError(400, "Workspace name does not match.");
+      await discardUnused(tx, hashes);
+    });
+    return c.body(null, 204);
+  });
+  app.delete("/api/account", async (c) => {
+    const uid = c.get("userId");
+    await db.transaction(async (tx) => {
+      await deleteAccount(tx, uid);
+    });
+    return c.body(null, 204);
   });
   app.post("/api/workspaces", async (c) => {
     const { name } = await body(c, api.createWorkspace);
@@ -976,7 +1133,7 @@ export function createApp(
         .returning();
       if (!member)
         throw new SkillError(409, "You already belong to a workspace.");
-      return { id: row.id, name, role: member.role };
+      return api.workspace.parse({ ...row, role: member.role });
     });
     return c.json(result, 201);
   });
@@ -1273,8 +1430,11 @@ export function createApp(
             return permission
               ? api.skillAccess.parse({
                   ...permission,
-                  grants,
                   ...(resource === skill
+                    ? { publicLinks: ws.publicLinks }
+                    : {}),
+                  grants,
+                  ...(resource === skill && ws.publicLinks
                     ? (
                         await tx
                           .select({
@@ -1346,23 +1506,7 @@ export function createApp(
   app.put("/api/skills/:name/link", async (c) => {
     const a = c.get("access"),
       { enabled } = await body(c, z.object({ enabled: z.boolean() }));
-    return c.json(
-      await db.transaction(async (tx) => {
-        await lockWorkspace(tx, a.workspaceId);
-        const p = await skillPermission(tx, a, c.req.param("name"));
-        requireEdit(p.level);
-        const [row] = await tx
-          .update(skill)
-          .set({
-            link: enabled
-              ? sql`coalesce(${skill.link},${randomBytes(32).toString("base64url")})`
-              : null,
-          })
-          .where(eq(skill.id, p.id))
-          .returning({ token: skill.link });
-        return row;
-      }),
-    );
+    return c.json(await setPublicLink(db, a, c.req.param("name"), enabled));
   });
   app.get("/api/stacks", async (c) =>
     c.json(

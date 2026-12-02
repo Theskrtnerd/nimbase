@@ -12,6 +12,7 @@ import { createApp } from "../server/app.js";
 import { createAuth } from "../server/auth.js";
 import { connect, migrate } from "../server/db/client.js";
 import {
+  user as userTable,
   invite as inviteTable,
   membership,
   oauthConsent,
@@ -1527,4 +1528,280 @@ test("bounds request bodies, workspace names and outstanding invitations", async
   expect(
     (await owner.request("invites/" + pending[0].id + "/send", "POST")).status,
   ).toBe(200);
+});
+
+test("verified domain membership, feedback, export and account removal respect workspace access", async () => {
+  const admin = await person("Jun Vale", "jun@pinefold.example"),
+    member = await person("Lin Vale", "lin@pinefold.example"),
+    outsider = await person("Pax Vale", "pax@stonefold.example");
+  const ws = api.workspace.parse(
+    await (
+      await admin.request("workspaces", "POST", { name: "Pinefold" })
+    ).json(),
+  );
+  expect(
+    (
+      await admin.request("workspace", "PATCH", {
+        joinDomain: "stonefold.example",
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (
+      await admin.request("workspace", "PATCH", {
+        joinDomain: "Pinefold.Example",
+      })
+    ).status,
+  ).toBe(200);
+  expect(await (await member.request("session")).json()).toMatchObject({
+    workspace: null,
+    offer: { id: ws.id },
+  });
+  expect(
+    (await outsider.request("workspaces/join", "POST", { id: ws.id })).status,
+  ).toBe(403);
+  expect(
+    await (
+      await member.request("workspaces/join", "POST", { id: ws.id })
+    ).json(),
+  ).toMatchObject({ role: "member" });
+  expect((await admin.request("account", "DELETE")).status).toBe(409);
+  expect((await member.request("workspace/export")).status).toBe(403);
+  expect(
+    (await member.request("workspace", "DELETE", { name: ws.name })).status,
+  ).toBe(403);
+  expect(
+    (await admin.request("workspace", "DELETE", { name: "Wrong" })).status,
+  ).toBe(400);
+  expect(
+    (await member.request("account", "PATCH", { name: "Lin Pine" })).status,
+  ).toBe(200);
+  for (const name of ["handover", "personal"]) {
+    expect(
+      (
+        await member.request("skills", "POST", {
+          name,
+          description: "Notes",
+          instructions: "Write notes.",
+        })
+      ).ok,
+    ).toBe(true);
+  }
+  expect(
+    (
+      await member.request("skills/handover/access", "PUT", {
+        grants: [{ kind: "workspace", id: ws.id, level: "use" }],
+      })
+    ).ok,
+  ).toBe(true);
+  for (const name of ["ordered", "private-list"]) {
+    expect(
+      (await member.request("stacks", "POST", { name, description: "Notes" }))
+        .status,
+    ).toBe(201);
+  }
+  await member.request("skills", "POST", {
+    name: "indirect",
+    description: "Notes",
+    instructions: "Write.",
+  });
+  await member.request("stacks/ordered", "PUT", { skills: ["indirect"] });
+  await member.request("stacks/ordered/access", "PUT", {
+    grants: [{ kind: "workspace", level: "use" }],
+  });
+  const { token } = await (
+    await member.request("skills/handover/link", "PUT", { enabled: true })
+  ).json();
+  await admin.request("workspace", "PATCH", { publicLinks: false });
+  expect((await app.request("/api/public/skills/" + token)).status).toBe(404);
+  expect(
+    (await member.request("skills/handover/link", "PUT", { enabled: true }))
+      .status,
+  ).toBe(403);
+  await admin.request("workspace", "PATCH", { publicLinks: true });
+  expect((await app.request("/api/public/skills/" + token)).ok).toBe(true);
+  const zip = unzipSync(
+    new Uint8Array(
+      await (await admin.request("workspace/export")).arrayBuffer(),
+    ),
+  );
+  expect(Object.keys(zip).sort()).toEqual([
+    "handover/SKILL.md",
+    "indirect/SKILL.md",
+    "personal/SKILL.md",
+  ]);
+  for (const message of [" ", "a".repeat(4001)])
+    expect((await member.request("feedback", "POST", { message })).status).toBe(
+      400,
+    );
+  for (let i = 0; i < 5; i++)
+    expect(
+      (
+        await member.request("feedback", "POST", {
+          message: "Please add search.",
+        })
+      ).status,
+    ).toBe(204);
+  expect(
+    (await member.request("feedback", "POST", { message: "Again" })).status,
+  ).toBe(429);
+  expect(
+    await db.client
+      .select()
+      .from(agentFeedback)
+      .where(eq(agentFeedback.userId, member.userId)),
+  ).toMatchObject(Array.from({ length: 5 }, () => ({ agentName: null })));
+  expect((await member.request("account", "DELETE")).status).toBe(204);
+  expect((await member.request("skills")).status).toBe(401);
+  expect((await admin.request("stacks/private-list")).status).toBe(404);
+  expect(await (await admin.request("stacks/ordered")).json()).toMatchObject({
+    skills: [{ name: "indirect" }],
+  });
+  expect(await (await admin.request("skills?shared=me")).json()).toEqual(
+    expect.arrayContaining([expect.objectContaining({ name: "handover" })]),
+  );
+  expect((await admin.request("skills/personal")).status).toBe(404);
+  expect(await (await admin.request("skills/handover")).json()).toMatchObject({
+    authorName: "Lin Pine",
+    createdByMe: false,
+  });
+  expect((await admin.request("account", "DELETE")).status).toBe(204);
+  expect((await app.request("/api/public/skills/" + token)).status).toBe(404);
+});
+
+test("domain offers require verification, unique ownership and explicit acceptance", async () => {
+  const admin = await person("Jun Ash", "jun@elmfold.example"),
+    other = await person("Lin Ash", "lin@elmfold.example"),
+    joiner = await person("Pax Ash", "pax@elmfold.example");
+  const ws = await (
+    await admin.request("workspaces", "POST", { name: "Elmfold" })
+  ).json();
+  await other.request("workspaces", "POST", { name: "Elsewhere" });
+  await db.client
+    .update(userTable)
+    .set({ emailVerified: false })
+    .where(eq(userTable.id, admin.userId));
+  expect(
+    (
+      await admin.request("workspace", "PATCH", {
+        joinDomain: "elmfold.example",
+      })
+    ).status,
+  ).toBe(400);
+  await db.client
+    .update(userTable)
+    .set({ emailVerified: true })
+    .where(eq(userTable.id, admin.userId));
+  expect(
+    (
+      await admin.request("workspace", "PATCH", {
+        joinDomain: "elmfold.example",
+      })
+    ).ok,
+  ).toBe(true);
+  expect(
+    (
+      await other.request("workspace", "PATCH", {
+        joinDomain: "elmfold.example",
+      })
+    ).status,
+  ).toBe(409);
+  await db.client
+    .update(userTable)
+    .set({ emailVerified: false })
+    .where(eq(userTable.id, joiner.userId));
+  expect(await (await joiner.request("session")).json()).toMatchObject({
+    workspace: null,
+    offer: null,
+  });
+  expect(
+    (await joiner.request("workspaces/join", "POST", { id: ws.id })).status,
+  ).toBe(403);
+  await db.client
+    .update(userTable)
+    .set({ emailVerified: true })
+    .where(eq(userTable.id, joiner.userId));
+  await admin.request("workspace", "PATCH", { joinDomain: "" });
+  expect(
+    (await joiner.request("workspaces/join", "POST", { id: ws.id })).status,
+  ).toBe(403);
+  await db.client
+    .update(userTable)
+    .set({ email: "jun@gmail.com" })
+    .where(eq(userTable.id, admin.userId));
+  expect(
+    (await admin.request("workspace", "PATCH", { joinDomain: "gmail.com" }))
+      .status,
+  ).toBe(400);
+  expect(
+    (await admin.request("workspace", "DELETE", { name: ws.name })).status,
+  ).toBe(204);
+  expect(await (await admin.request("session")).json()).toMatchObject({
+    workspace: null,
+    user: { id: admin.userId },
+  });
+  expect(
+    (await admin.request("feedback", "POST", { message: "Hello" })).status,
+  ).toBe(403);
+  expect(await (await other.request("session")).json()).toMatchObject({
+    workspace: { name: "Elsewhere" },
+  });
+});
+test("feedback delivery uses plain text and survives mail failures", async () => {
+  const sender = vi.fn().mockRejectedValue(new Error("Unavailable"));
+  const personWithFeedback = await person("Lin Reed", "lin@reedfold.example");
+  await personWithFeedback.request("workspaces", "POST", { name: "Reedfold" });
+  const previous = env.FEEDBACK_EMAIL;
+  env.FEEDBACK_EMAIL = "feedback@reedfold.example";
+  try {
+    const mailApp = createApp(db, auth, sender);
+    const response = await mailApp.request("/api/feedback", {
+      method: "POST",
+      headers: {
+        cookie: personWithFeedback.cookie,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ message: "More examples" }),
+    });
+    expect(response.status).toBe(204);
+    expect(sender.mock.calls[0][0]).toEqual({
+      subject: "Nimbase feedback",
+      to: [env.FEEDBACK_EMAIL],
+      text: "Lin Reed <lin@reedfold.example>\nReedfold\nPerson\n\nMore examples",
+    });
+  } finally {
+    env.FEEDBACK_EMAIL = previous;
+  }
+});
+
+test("account removal preserves shared work in a former workspace", async () => {
+  const creator = await person("Eli Ash", "eli@oldfold.example"),
+    admin = await person("Jun Ash", "jun@oldfold.example");
+  const original = await (
+    await admin.request("workspaces", "POST", { name: "Oldfold" })
+  ).json();
+  await db.client.insert(membership).values({
+    userId: creator.userId,
+    workspaceId: original.id,
+    role: "member",
+  });
+  for (const name of ["retained", "discarded"])
+    await creator.request("skills", "POST", {
+      name,
+      description: "Notes",
+      instructions: "Write.",
+    });
+  await creator.request("skills/retained/access", "PUT", {
+    grants: [{ kind: "workspace", level: "edit" }],
+  });
+  expect(
+    (await admin.request("people/" + creator.userId, "DELETE")).status,
+  ).toBe(204);
+  await creator.request("workspaces", "POST", { name: "Newfold" });
+  expect((await creator.request("account", "DELETE")).status).toBe(204);
+  expect((await admin.request("skills/discarded")).status).toBe(404);
+  expect(await (await admin.request("skills/retained")).json()).toMatchObject({
+    authorName: "Eli Ash",
+    access: "edit",
+  });
 });

@@ -13,6 +13,8 @@ type Session = z.infer<typeof api.session>;
 export const Account = createContext<{
   session: Session;
   setWorkspace: (workspace: NonNullable<Session["workspace"]>) => void;
+  refresh: () => Promise<void>;
+  setName: (name: string) => void;
   signOut: () => void;
 } | null>(null);
 export function JoinGate() {
@@ -101,7 +103,14 @@ export function SessionGate({
         value={{
           session,
           signOut,
-          setWorkspace: (workspace) => setSession({ ...session, workspace }),
+          refresh: async () =>
+            setSession(await request("session", api.session)),
+          setName: (name) =>
+            setSession((s) =>
+              s?.user ? { ...s, user: { ...s.user, name } } : s,
+            ),
+          setWorkspace: (workspace) =>
+            setSession((s) => (s ? { ...s, workspace } : s)),
         }}
       >
         {(error || actionError) && <p role="alert">{error || actionError}</p>}
@@ -158,6 +167,27 @@ export function SessionGate({
             });
           }}
         >
+          {session.offer && (
+            <Button
+              variant="primary"
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  const workspace = await request(
+                    "workspaces/join",
+                    api.workspace,
+                    "POST",
+                    { id: session.offer!.id },
+                  );
+                  setSession({ ...session, workspace });
+                  if (!resuming) navigate("/welcome", { replace: true });
+                })
+              }
+            >
+              Join {session.offer.name}
+            </Button>
+          )}
           <div className="grid gap-2">
             <label htmlFor="workspace-name">Workspace name</label>
             <Input id="workspace-name" maxLength={60} required name="name" />

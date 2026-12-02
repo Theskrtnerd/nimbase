@@ -65,7 +65,7 @@ function actionMessage(
   };
 }
 export type Sender = (
-  message: ReturnType<typeof actionMessage>,
+  message: Omit<ReturnType<typeof actionMessage>, "html"> & { html?: string },
 ) => Promise<void>;
 export const sendEmail: Sender | null =
   env.RESEND_API_KEY && env.EMAIL_FROM

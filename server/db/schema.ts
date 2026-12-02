@@ -76,6 +76,8 @@ export const verification = pgTable("verification", {
   updatedAt: updated(),
 });
 export const workspace = pgTable("workspace", {
+  joinDomain: text("join_domain").unique(),
+  publicLinks: boolean("public_links").notNull().default(true),
   id: id(),
   name: text().notNull(),
   createdAt: created(),
@@ -151,9 +153,9 @@ export const skill = pgTable(
     folder: text(),
     treeSha: text("tree_sha"),
     link: text().unique(),
-    createdBy: text("created_by")
-      .notNull()
-      .references(() => user.id),
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
     createdAt: created(),
   },
   (t) => [unique().on(t.workspaceId, t.name)],
@@ -167,9 +169,9 @@ export const skillVersion = pgTable(
       .references(() => skill.id, { onDelete: "cascade" }),
     number: integer().notNull(),
     message: text().notNull(),
-    authorUserId: text("author_user_id")
-      .notNull()
-      .references(() => user.id),
+    authorUserId: text("author_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
     commitSha: text("commit_sha"),
     commitUrl: text("commit_url"),
     commitAuthor: text("commit_author"),
@@ -394,7 +396,7 @@ export const agentFeedback = pgTable("agent_feedback", {
   id: id(),
   userId: userRef("user_id"),
   workspaceId: workspaceRef(),
-  agentName: text("agent_name").notNull(),
+  agentName: text("agent_name"),
   whatHappened: text("what_happened").notNull(),
   createdAt: created(),
 });
@@ -442,9 +444,9 @@ export const stack = pgTable(
     workspaceId: workspaceRef(),
     name: text().notNull(),
     description: text().notNull(),
-    createdBy: text("created_by")
-      .notNull()
-      .references(() => user.id),
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
     createdAt: created(),
   },
   (t) => [unique().on(t.workspaceId, t.name)],

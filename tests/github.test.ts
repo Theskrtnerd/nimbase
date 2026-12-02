@@ -1,3 +1,4 @@
+import { unzipSync, strFromU8 } from "fflate";
 import { gzipTar } from "./tar.js";
 import { generateKeyPairSync, verify, createHmac } from "node:crypto";
 import { expect, test } from "vitest";
@@ -214,6 +215,16 @@ test("verifies installations, imports and reconciles skills through signed pushe
     ).toEqual([]);
     const skill = async (name: string) =>
       (await owner.request("skills/" + name)).json();
+    const exported = unzipSync(
+      new Uint8Array(
+        await (await owner.request("workspace/export")).arrayBuffer(),
+      ),
+    );
+    for (const name of connected.imported) {
+      const live = await skill(name);
+      for (const f of live.files)
+        expect(strFromU8(exported[name + "/" + f.path])).toBe(f.content);
+    }
     expect((await skill("guide")).files).toHaveLength(1);
     expect((await member.request("skills/notes")).status).toBe(200);
     expect((await skill("draft")).source.folder).toBe("notes/draft");

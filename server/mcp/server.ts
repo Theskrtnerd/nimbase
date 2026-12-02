@@ -14,7 +14,8 @@ import {
   type Access,
 } from "../skills.js";
 import type { Database } from "../db/client.js";
-import { agentFeedback } from "../db/schema.js";
+import { recordFeedback, feedbackMessage } from "../feedback.js";
+import type { Sender } from "../email.js";
 export async function handleMcp(
   request: Request,
   db: Database["client"],
@@ -22,6 +23,7 @@ export async function handleMcp(
   agent: string,
   origin: string,
   secret: string,
+  sender: Sender | null,
 ) {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -233,18 +235,14 @@ export async function handleMcp(
       description:
         "Tell the Nimbase team when a tool failed, confused you or lacked something you needed. Then carry on with the task.",
       inputSchema: z.object({
-        what_happened: z
-          .string()
-          .trim()
-          .min(1)
-          .describe("What you tried, what happened and what you expected."),
+        what_happened: feedbackMessage.describe(
+          "What you tried, what happened and what you expected.",
+        ),
       }),
     },
     ({ what_happened }) =>
       run(async (a) => {
-        await db
-          .insert(agentFeedback)
-          .values({ ...a, whatHappened: what_happened, agentName: agent });
+        await recordFeedback(db, a, agent, what_happened, sender);
         return "Thanks for reporting the issue.";
       }),
   );

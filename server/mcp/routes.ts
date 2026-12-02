@@ -1,3 +1,4 @@
+import type { Sender } from "../email.js";
 import { Hono } from "hono";
 import { eq, sql } from "drizzle-orm";
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
@@ -48,6 +49,7 @@ export function connectorRoutes(
   database: Database,
   auth: ReturnType<typeof createAuth>,
   currentWorkspace: (userId: string) => Promise<{ id: string } | null>,
+  sender: Sender | null,
 ) {
   const app = new Hono<{
     Variables: { connector: Awaited<ReturnType<typeof connector>> };
@@ -152,6 +154,7 @@ export function connectorRoutes(
       identity.name,
       origin,
       auth.options.secret,
+      sender,
     );
   });
   app.get("/api/consent", async (c) => {

@@ -322,7 +322,7 @@ test("saves the workspace name in the sidebar", async () => {
   fetch.mockResolvedValueOnce(
     Response.json({ ...workspace, name: "Brackenmoor East" }),
   );
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.keyboard("{Enter}");
   expect(await screen.findByText("Brackenmoor East")).toBeTruthy();
 });
 
@@ -574,5 +574,140 @@ test("uploads one zipped skill folder and reports binary files", async () => {
   expect(fetch).toHaveBeenCalledWith(
     "/api/skills/notes/files",
     expect.objectContaining({ method: "PUT" }),
+  );
+});
+
+test("feedback keeps failed submissions and closes after sending", async () => {
+  const fetch = serve(session);
+  const user = await open();
+  await user.click(await screen.findByRole("button", { name: "Feedback" }));
+  const send = screen.getByRole("button", {
+    name: "Send",
+  }) as HTMLButtonElement;
+  expect(send.disabled).toBe(true);
+  const field = screen.getByPlaceholderText("What should we fix or add?");
+  await user.type(field, "Add search");
+  fetch.mockResolvedValueOnce(
+    Response.json({ message: "Try again in a minute." }, { status: 429 }),
+  );
+  await user.click(send);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Try again in a minute.",
+  );
+  expect((field as HTMLTextAreaElement).value).toBe("Add search");
+  fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await user.click(send);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+test("member settings preserve a failed draft and update the account name on blur", async () => {
+  const fetch = serve({
+    ...session,
+    workspace: { ...workspace, role: "member" },
+  });
+  const user = await open("/settings");
+  const name = await screen.findByRole("textbox", { name: "Name" });
+  expect(screen.queryByRole("heading", { name: "Workspace" })).toBeNull();
+  await user.clear(name);
+  await user.type(name, "Jun Vale");
+  fetch.mockResolvedValueOnce(
+    Response.json({ message: "Try again." }, { status: 400 }),
+  );
+  await user.tab();
+  expect((await screen.findByRole("alert")).textContent).toBe("Try again.");
+  expect((name as HTMLInputElement).value).toBe("Jun Vale");
+  await user.click(name);
+  fetch.mockResolvedValueOnce(Response.json({ name: "Jun Vale" }));
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Jun Vale")).toBeTruthy();
+});
+test("workspace deletion needs the exact name", async () => {
+  serve(session);
+  const u = await open("/settings");
+  await u.click((await screen.findAllByRole("button", { name: "Delete" }))[1]);
+  const remove = screen.getByRole("button", {
+    name: "Delete workspace",
+  }) as HTMLButtonElement;
+  const input = screen.getByRole("textbox", {
+    name: "Type Brackenmoor to confirm",
+  });
+  await u.type(input, "brackenmoor");
+  expect(remove.disabled).toBe(true);
+  await u.clear(input);
+  await u.type(input, "Brackenmoor");
+  expect(remove.disabled).toBe(false);
+});
+
+test.each([
+  [
+    "alone",
+    "Delete your account?",
+    "Brackenmoor and every skill in it are deleted for good.",
+  ],
+  [
+    "shared",
+    "Delete your account?",
+    "Your private skills are deleted. Skills you shared stay in Brackenmoor.",
+  ],
+  ["blocked", "Make someone else an admin first", "Go to People"],
+])("account deletion shows the %s case", async (kind, title, copy) => {
+  const fetch = serve(session);
+  const u = await open("/settings");
+  const buttons = await screen.findAllByRole("button", { name: "Delete" });
+  const members = [{ ...session.user, role: "admin" }];
+  if (kind !== "alone")
+    members.push({
+      id: "reed",
+      name: "Jun Reed",
+      email: "jun@reedfold.example",
+      role: kind === "blocked" ? "member" : "admin",
+    });
+  fetch.mockResolvedValueOnce(Response.json(members));
+  await u.click(buttons[0]);
+  expect(await screen.findByRole("dialog", { name: title })).toBeTruthy();
+  expect(screen.getByText(copy)).toBeTruthy();
+});
+test("verified workspace offer joins only after a click", async () => {
+  const fetch = serve({ ...session, workspace: null, offer: workspace });
+  const u = await open();
+  const join = await screen.findByRole("button", { name: "Join Brackenmoor" });
+  expect(screen.getByLabelText("Workspace name")).toBeTruthy();
+  expect(
+    fetch.mock.calls.some(([path]) => path === "/api/workspaces/join"),
+  ).toBe(false);
+  fetch.mockResolvedValueOnce(Response.json({ ...workspace, role: "member" }));
+  await u.click(join);
+  expect(
+    await screen.findByRole("heading", { name: "Connect your agent" }),
+  ).toBeTruthy();
+});
+test("domain and public link controls save independently", async () => {
+  const fetch = serve(session),
+    u = await open("/settings");
+  const domain = await screen.findByRole("textbox", {
+    name: "Join by email domain",
+  });
+  await u.type(domain, "brackenmoor.example");
+  fetch.mockResolvedValueOnce(
+    Response.json({ ...workspace, joinDomain: "brackenmoor.example" }),
+  );
+  await u.tab();
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/workspace",
+    expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ joinDomain: "brackenmoor.example" }),
+    }),
+  );
+  await act(async () =>
+    screen.getByLabelText("About public skill links").focus(),
+  );
+  expect(await screen.findByRole("tooltip")).toBeTruthy();
+  fetch.mockResolvedValueOnce(
+    Response.json({ ...workspace, publicLinks: false }),
+  );
+  await u.click(screen.getByRole("radio", { name: "Off" }));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/workspace",
+    expect.objectContaining({ body: JSON.stringify({ publicLinks: false }) }),
   );
 });

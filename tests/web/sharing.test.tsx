@@ -889,3 +889,13 @@ test("places the editable import's update action with its origin", async () => {
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
 });
+
+test("share dialog omits public links when the workspace disables them", async () => {
+  const { user } = open("/skills/review", {
+    "skills/review/access": { ...permission, publicLinks: false },
+  });
+  await user.click(await button("Share"));
+  await screen.findByRole("dialog");
+  expect(screen.queryByText("Anyone with the link")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
+});

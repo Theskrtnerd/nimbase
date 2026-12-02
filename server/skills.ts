@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { and, eq, desc, ne, sql, inArray } from "drizzle-orm";
+import { randomBytes, createHash } from "node:crypto";
+import { and, eq, desc, sql, inArray } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
@@ -24,7 +24,7 @@ export type Db = PgDatabase<PgQueryResultHKT>;
 type File = z.infer<typeof api.file>;
 export class SkillError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 409 | 413,
+    readonly status: 400 | 403 | 404 | 409 | 413 | 429,
     message: string,
   ) {
     super(message);
@@ -48,24 +48,25 @@ export async function access(
   if (!member) throw new SkillError(403, "Join a workspace first.");
   return permissionPolicy(a, resource, member.role === "admin");
 }
+const matching = (
+  g: typeof skillGrant | typeof stackGrant,
+  subject: string | typeof stack.createdBy,
+) => sql`(${g.kind} = 'workspace' or (${g.kind}='user' and ${g.subjectId}=${subject}) or
+  (${g.kind}='team' and ${g.subjectId} in (select ${teamMember.teamId} from ${teamMember} where ${teamMember.userId}=${subject})))`;
+export const stackCreatorCanEdit = sql`exists(select 1 from ${membership} where ${membership.userId}=${stack.createdBy} and ${membership.workspaceId}=${skill.workspaceId} and
+    (${membership.role}='admin' or ${skill.createdBy}=${stack.createdBy} or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${skillGrant.level}='edit' and ${matching(skillGrant, stack.createdBy)})))`;
+
 function permissionPolicy(
   a: Access,
   resource: typeof skill | typeof stack,
   admin: boolean,
 ) {
-  const owner = sql<boolean>`${resource.createdBy} = ${a.userId}`;
-  const matching = (
-    g: typeof skillGrant | typeof stackGrant,
-    subject: string | typeof stack.createdBy = a.userId,
-  ) => sql`(${g.kind} = 'workspace' or (${g.kind}='user' and ${g.subjectId}=${subject}) or
-  (${g.kind}='team' and ${g.subjectId} in (select ${teamMember.teamId} from ${teamMember} where ${teamMember.userId}=${subject})))`;
-  const creatorCanEdit = sql`exists(select 1 from ${membership} where ${membership.userId}=${stack.createdBy} and ${membership.workspaceId}=${skill.workspaceId} and
-    (${membership.role}='admin' or ${skill.createdBy}=${stack.createdBy} or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${skillGrant.level}='edit' and ${matching(skillGrant, stack.createdBy)})))`;
+  const owner = sql<boolean>`coalesce(${resource.createdBy} = ${a.userId},false)`;
   const grants =
     resource === stack
-      ? sql`select ${stackGrant.level} from ${stackGrant} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant)}`
-      : sql`select ${skillGrant.level} from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant)}
-    union all select ${stackGrant.level} from ${stackGrant} join ${stackSkill} on ${stackSkill.stackId}=${stackGrant.stackId} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${creatorCanEdit} and ${matching(stackGrant)}`;
+      ? sql`select ${stackGrant.level} from ${stackGrant} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant, a.userId)}`
+      : sql`select ${skillGrant.level} from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant, a.userId)}
+    union all select ${stackGrant.level} from ${stackGrant} join ${stackSkill} on ${stackSkill.stackId}=${stackGrant.stackId} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${stackCreatorCanEdit} and ${matching(stackGrant, a.userId)}`;
   const matches = sql`from (${grants}) as matched(level)`;
   const canDelete = sql<boolean>`(${owner} or ${admin})`;
   const level = sql<
@@ -87,7 +88,7 @@ function permissionPolicy(
         workspace: boolean;
         teams: number;
         people: number;
-      }>`(select json_build_object('link', ${skill.link} is not null,'workspace',count(*) filter(where kind='workspace')>0,'teams',count(*) filter(where kind='team'),'people',count(*) filter(where kind='user')) from ${skillGrant} where ${skillGrant.skillId}=${skill.id})`,
+      }>`(select json_build_object('link', ${skill.link} is not null and (select ${workspace.publicLinks} from ${workspace} where ${workspace.id}=${skill.workspaceId}),'workspace',count(*) filter(where kind='workspace')>0,'teams',count(*) filter(where kind='team'),'people',count(*) filter(where kind='user')) from ${skillGrant} where ${skillGrant.skillId}=${skill.id})`,
     },
   };
 }
@@ -246,9 +247,9 @@ function latest(db: Db, p: Policy) {
     .from(skill)
     .leftJoin(githubRepo, eq(skill.repoId, githubRepo.id))
     .innerJoin(version, eq(skill.id, version.skillId))
-    .innerJoin(user, eq(user.id, version.authorUserId));
+    .leftJoin(user, eq(user.id, version.authorUserId));
 }
-async function detail(db: Db, p: Policy, name: string) {
+export async function detail(db: Db, p: Policy, name: string) {
   const [row] = await latest(db, p)
     .where(and(p.scope, eq(skill.name, name)))
     .orderBy(skill.name, desc(version.number));
@@ -312,7 +313,7 @@ export async function skillSummaries(
       and(
         p.scope,
         names ? inArray(skill.name, names) : undefined,
-        shared ? and(ne(skill.createdBy, a.userId), p.granted) : undefined,
+        shared ? and(sql`not (${p.fields.createdByMe})`, p.granted) : undefined,
         mine ? eq(skill.createdBy, a.userId) : undefined,
       ),
     )
@@ -514,7 +515,7 @@ function versions(db: Db) {
   return db
     .select(historyFields)
     .from(version)
-    .innerJoin(user, eq(user.id, version.authorUserId));
+    .leftJoin(user, eq(user.id, version.authorUserId));
 }
 export async function history(db: Db, a: Access, name: string) {
   return db.transaction(
@@ -531,7 +532,7 @@ export async function historyVersion(db: Db, skillId: string, number: number) {
   const [row] = await db
     .select({ ...historyFields, id: version.id })
     .from(version)
-    .innerJoin(user, eq(user.id, version.authorUserId))
+    .leftJoin(user, eq(user.id, version.authorUserId))
     .where(and(eq(version.skillId, skillId), eq(version.number, number)));
   if (!row) throw new SkillError(404, "Version not found.");
   const { id, ...fields } = row;
@@ -550,7 +551,8 @@ export async function publicSkill(db: Db, token: string) {
         })
         .from(skill)
         .innerJoin(version, eq(version.skillId, skill.id))
-        .where(eq(skill.link, token))
+        .innerJoin(workspace, eq(workspace.id, skill.workspaceId))
+        .where(and(eq(skill.link, token), eq(workspace.publicLinks, true)))
         .orderBy(desc(version.number))
         .limit(1);
       if (!row) throw new SkillError(404, "Skill not found.");
@@ -566,6 +568,34 @@ export async function publicSkill(db: Db, token: string) {
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
+}
+export async function setPublicLink(
+  db: Db,
+  a: Access,
+  name: string,
+  enabled: boolean,
+) {
+  return db.transaction(async (tx) => {
+    await lockWorkspace(tx, a.workspaceId);
+    const p = await skillPermission(tx, a, name);
+    requireEdit(p.level);
+    const [ws] = await tx
+      .select()
+      .from(workspace)
+      .where(eq(workspace.id, a.workspaceId));
+    if (enabled && !ws.publicLinks)
+      throw new SkillError(403, "Public skill links are off.");
+    const [row] = await tx
+      .update(skill)
+      .set({
+        link: enabled
+          ? sql`coalesce(${skill.link},${randomBytes(32).toString("base64url")})`
+          : null,
+      })
+      .where(eq(skill.id, p.id))
+      .returning({ token: skill.link });
+    return row;
+  });
 }
 export async function shareSkill(
   db: Db,

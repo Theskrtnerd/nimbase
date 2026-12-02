@@ -39,6 +39,11 @@ Where the product and the infrastructure stand.
 - An admin can resend an invite, copy its link or cancel it.
 - Admins change roles, remove people and make teams.
 
+- Admins may offer membership to verified addresses at their own private email domain. A domain belongs to one workspace and joining is optional.
+- Admins can suspend all public links and restore their tokens, export the current files of every skill, or delete the workspace while preserving people’s accounts.
+- Account deletion removes private skills and stacks and preserves shared work and author names. The last person deletes the workspace. A sole admin must promote another person before leaving a populated workspace.
+- People and agents send feedback to the same store. An optional feedback address receives a plain-text copy.
+
 ## Connector
 
 - One connector serves every agent: a remote MCP server with OAuth, at `/mcp` on the app's address.

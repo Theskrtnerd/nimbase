@@ -50,7 +50,7 @@ test.each([
   );
   expect(message.html).toContain(action);
   expect(message.html).toContain(expiry);
-  expect(message.html.match(/<a /g)).toHaveLength(1);
+  expect(message.html?.match(/<a /g)).toHaveLength(1);
   const headers = { "x-forwarded-for": ip };
   const used = await app.request(url, { headers });
   expect(used.headers.get("location")).toBe(origin + callbackURL);
