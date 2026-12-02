@@ -342,7 +342,7 @@ export async function readSkill(
   db: Db,
   a: Access,
   name: string,
-  agent = false,
+  agent: boolean | "connector" = false,
   days?: number,
 ) {
   return db.transaction(
@@ -354,7 +354,12 @@ export async function readSkill(
         throw new SkillError(
           result.offStack ? 403 : 404,
           result.offStack
-            ? "Turn on " + result.offStack + " to use this skill."
+            ? agent === "connector"
+              ? name +
+                " is in the " +
+                result.offStack +
+                " stack, which is off for this person. Tell them. Turn it on with set_stack_on only if they agree, or tell them you did."
+              : "Turn on " + result.offStack + " to use this skill."
             : "Skill not found.",
         );
       if (!start) return result;

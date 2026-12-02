@@ -69,7 +69,7 @@ export const skillOperations = [
       if (off)
         lines.unshift(
           stack +
-            " is off for you, so your agents do not get these skills. Turn it on with set_stack_on.",
+            " is off for you, so your agents do not get these skills. Turn it on with set_stack_on only if the person agrees, or tell them you did.",
         );
       const hidden = rows.filter((s) => s.offStack);
       if (!stack && hidden.length) {
@@ -77,12 +77,17 @@ export const skillOperations = [
         lines.push(
           "Not listed: " +
             hidden.length +
-            (hidden.length === 1 ? " skill" : " skills") +
-            " in stacks that are off for you (" +
+            (hidden.length === 1
+              ? " skill in a stack that is off for you ("
+              : " skills in stacks that are off for you (") +
             [...new Set(hidden.flatMap((s) => s.stacks ?? []))]
               .sort()
               .join(", ") +
-            "). Turn one on with set_stack_on.",
+            "). " +
+            (hidden.length === 1
+              ? "If it may fit, tell the person which stack it is in. Turn the stack on with set_stack_on"
+              : "If one may fit, tell the person which stack it is in. Turn a stack on with set_stack_on") +
+            " only if they agree, or tell them you did.",
         );
       }
       return lines.join("\n") || "No skills found.";
@@ -103,7 +108,7 @@ export const skillOperations = [
     }),
 
     run: async ({ access: a, db, agent }, { name, file }) => {
-      const skill = await readSkill(db, a, name, true);
+      const skill = await readSkill(db, a, name, "connector");
       const found =
         file === undefined
           ? undefined
@@ -192,9 +197,9 @@ export const skillOperations = [
             );
           if (current.offStack)
             lines.push(
-              "Agents do not get this skill: turn on " +
+              "Agents do not get this skill because the " +
                 current.offStack +
-                " with set_stack_on.",
+                " stack is off for this person. Turn it on with set_stack_on only if they agree, or tell them you did.",
             );
           const others = files.filter((f) => f.path !== "SKILL.md");
           const instructions = files

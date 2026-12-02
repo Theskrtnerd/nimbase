@@ -12,12 +12,14 @@ const kind = z
   .enum(["skill", "stack"])
   .describe("Whether to change a skill or a stack.");
 const name = skillName.describe("The skill or stack name.");
+const editedPreview =
+  "edited by your team. Update it too: your team's version stays in its history, and the result says how to merge the edits back.";
 function teamEdit(name: string, version: number) {
   return (
     name +
     " had edits from your team. They are in version " +
     version +
-    ". Compare with get_skill and save what should stay."
+    ". Read it and the new version with get_skill, then call save_skill with a version that keeps both the upstream change and your team's edit."
   );
 }
 export const sharingOperations = [
@@ -100,7 +102,7 @@ export const sharingOperations = [
     effect: "replace",
     title: "Import from GitHub",
     description:
-      "Import from a public GitHub link. Run it with dry_run first and show the person the list, unless they already said what to import. Read get_guide topic importing first.",
+      "Import from a public GitHub link. When the person asks to import a link, import it and report what came in, what was skipped and what was left out. Use dry_run when they ask what a link contains, or when you must choose among its skills. Read get_guide topic importing first.",
     input: z.object({
       url: z.string().describe("Public GitHub link to import."),
       names: z
@@ -108,7 +110,10 @@ export const sharingOperations = [
         .optional()
         .describe("Import only these skills."),
       stack: skillName.optional().describe("Create a stack with this name."),
-      dry_run: z.boolean().optional().describe("Preview without importing."),
+      dry_run: z
+        .boolean()
+        .optional()
+        .describe("List what the link contains without importing anything."),
     }),
     run: async (
       { db, access, origin, fetcher = fetch },
@@ -175,7 +180,7 @@ export const sharingOperations = [
     effect: "replace",
     title: "Update from source",
     description:
-      "Pull changes from the original GitHub link. Run it with dry_run first. Read get_guide topic importing first.",
+      "Pull changes from the original GitHub link. Run it with dry_run to see what changed. Updating a skill your team edited is safe: the team's version stays in history and the result says how to merge it back. Read get_guide topic importing first.",
     input: z.object({
       kind,
       name,
@@ -202,10 +207,12 @@ export const sharingOperations = [
           !!dry_run,
           true,
         );
-        if (dry_run)
-          return (
-            result.message + (result.edited ? " · edited by your team" : "")
-          );
+        if (dry_run) {
+          if (!result.edited) return result.message;
+          return result.message === "Changed upstream."
+            ? "Changed upstream · " + editedPreview
+            : result.message + " · edited by your team";
+        }
         if (result.message === "Already up to date.") return result.message;
         return [
           result.message + " " + origin + "/skills/" + name,
@@ -229,14 +236,16 @@ export const sharingOperations = [
               ...web.removed.map((s) => ["Removed", s] as const),
             ]
               .map(([action, s]) =>
-                [
-                  action,
-                  s.name,
-                  s.edited ? "edited by your team" : "",
-                  s.reason,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
+                action === "Changed" && s.edited && !s.reason
+                  ? [s.name, "changed upstream", editedPreview].join(" · ")
+                  : [
+                      action,
+                      s.name,
+                      s.edited ? "edited by your team" : "",
+                      s.reason,
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
               )
               .join("\n")
           : "Already up to date.";

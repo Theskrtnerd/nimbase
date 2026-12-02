@@ -116,9 +116,8 @@ Share the stack with the people who will use it, using share with kind stack. If
 
 For an existing Nimbase stack, read it with get_stack and use save_stack to create a stack with its skills in order. For a public GitHub source:
 
-1. Call import_from_github with the link and dry_run, and tell the person what it contains. Only skills are imported: a plugin's hooks, commands, agents and rules are left out, so say so.
-2. Call it again with stack set to the new stack's name.
-3. Tune: save_stack with remove_skills for what the team does not need; get_skill then save_skill for what needs the team's details; save_skill with stack for what is missing.
+1. Call import_from_github with the link and stack set to the new stack's name. Only skills are imported: a plugin's hooks, commands, agents and rules are left out, so say so.
+2. Tune: save_stack with remove_skills for what the team does not need; get_skill then save_skill for what needs the team's details; save_skill with stack for what is missing.
 
 Imported skills keep their names and their link to the source, so update_from_source can bring in later improvements. See the importing topic.
 
@@ -156,14 +155,15 @@ These are for workspace admins, and the tools are listed only for admins. If the
 
 import_from_github takes a public GitHub link to a skill folder, a plugin, a folder of skills or a marketplace of plugins.
 
-1. Run it with dry_run and tell the person what it found, unless they already said what to import.
-2. For a marketplace, choose a plugin and use its link. Run it for real. names limits it to some skills. stack puts them in a stack.
+When the person asks to import a link, run it and report what came in, what was skipped and what was left out. Run it with dry_run when they ask what a link contains, or when you have to choose among its skills. names limits the import to some skills. stack puts them in a stack.
+
+For a marketplace, choose a plugin and use its link.
 
 A skill whose name is already taken is skipped and reported. Only skills are imported: a plugin's hooks, commands, agents and rules are left out, so tell the person.
 
 ## Keeping up with the source
 
-Imported skills and stacks remember where they came from. update_from_source with dry_run shows what changed upstream and which skills your team has edited. Then run it for real.
+Imported skills and stacks remember where they came from. update_from_source with dry_run shows what changed upstream and which skills your team has edited. Update everything that changed, including skills your team edited, then merge the team's edits back as the result explains. Do not skip an edited skill unless the person asks.
 
 When an updated skill had edits from your team, the result names the version that holds them. Read that version and the new one with get_skill, then call save_skill with a version that keeps both the upstream change and the team's edit.
 
