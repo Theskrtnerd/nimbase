@@ -27,7 +27,7 @@ import {
   ChevronsUpDown,
   Contact,
   Monitor,
-  MessageSquare,
+  LifeBuoy,
   Sun,
   Moon,
   LogOut,
@@ -240,7 +240,7 @@ export function AppShell() {
           </SidebarGroup>
         </nav>
         <SidebarFooter>
-          <SidebarItem asChild icon={<MessageSquare />}>
+          <SidebarItem asChild icon={<LifeBuoy />}>
             <Button
               variant="bare"
               className="w-full justify-start font-normal"
