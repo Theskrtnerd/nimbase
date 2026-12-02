@@ -96,7 +96,7 @@ Open http://localhost:5173. You are signed in as a sample user.
 
 `corepack pnpm check` runs formatting, lint, types, tests and the builds.
 
-[DECISIONS.md](DECISIONS.md) says what the product does. [DESIGN.md](DESIGN.md) holds the design rules.
+[DECISIONS.md](DECISIONS.md) says what the product does. [ROADMAP.md](ROADMAP.md) says what comes next. [DESIGN.md](DESIGN.md) holds the design rules.
 
 ## Contributing
 

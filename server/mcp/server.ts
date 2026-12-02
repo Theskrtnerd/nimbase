@@ -36,7 +36,7 @@ export async function handleMcp(
     access &&
     z.object({ method: z.literal("initialize") }).safeParse(message).success
   ) {
-    const skills = await listSkills(db, access, false);
+    const skills = await listSkills(db, access, false, false, true);
     if (skills.length) listing = "\n\nSkills in this workspace:";
     for (const [index, skill] of skills.entries()) {
       const line =
@@ -120,7 +120,7 @@ export async function handleMcp(
       run(async (a) => {
         const words = (query ?? "").toLowerCase().trim().split(/\s+/);
         return (
-          (await listSkills(db, a, false))
+          (await listSkills(db, a, false, false, true))
             .filter((s) =>
               words.every((w) =>
                 (s.name + " " + s.description).toLowerCase().includes(w),
@@ -155,7 +155,7 @@ export async function handleMcp(
     },
     ({ name, file }) =>
       run(async (a) => {
-        const skill = await readSkill(db, a, name);
+        const skill = await readSkill(db, a, name, true);
         if (file === undefined) {
           const others = skill.files
             .map((f) => f.path)
@@ -258,7 +258,7 @@ export async function handleMcp(
     },
     ({ name }) =>
       run(async (a) =>
-        (await history(db, a, name))
+        (await history(db, a, name, true))
           .map((v) =>
             `v${v.number} · ${v.message} · ${v.authorName}${v.authorAgent ? " (" + v.authorAgent + ")" : ""} · ${v.createdAt.toISOString()}`.replace(
               /\s+/gu,

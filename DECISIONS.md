@@ -73,9 +73,10 @@ Where the product and the infrastructure stand.
 - Share a skill or a stack with a person, a team or the whole workspace.
 - Two levels: can use and can edit.
 - Admins can see every skill and stack and edit those that live in Nimbase.
-- Sharing a stack shares its skills.
+- Sharing a stack gives access to its skills. Your stacks start on for you and newly shared stacks start off.
 - A stack passes a skill on only while the person who made the stack can edit that skill.
-- No install step. Once a skill is shared with you, your connected agents can use it.
+- Your agents use skills you created, skills shared directly with you, your team or the workspace, and accessible skills in stacks you turned on.
+- Turning a stack off affects only you and deletes nothing.
 - A link lets anyone view and download a skill. It is off by default, needs no sign-in and never allows editing.
 - Links cover people outside the workspace. There are no email guests for now.
 
@@ -111,12 +112,3 @@ Where the product and the infrastructure stand.
 - AGPL-3.0 for everything, the CLI included.
 - Public on GitHub, with its full history.
 - Outside changes come as pull requests. A contributor signs an agreement before their first one is merged.
-
-## Later
-
-- Scan skills for security and privacy risks on save.
-- Track skill usage.
-- Create a personal version of a shared skill.
-- Join multiple workspaces with one account.
-- Add Slack integration.
-- Suggest skills from agent traces.

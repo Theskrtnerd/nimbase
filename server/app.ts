@@ -24,6 +24,7 @@ import {
   stack,
   stackSkill,
   stackGrant,
+  stackState,
   skillGrant,
   skill,
 } from "./db/schema.js";
@@ -47,6 +48,7 @@ import {
   type Db,
   listSkills,
   skillSummaries,
+  stackStatus,
   readSkill,
   detail as skillDetail,
   saveSkill,
@@ -150,7 +152,10 @@ export function createApp(
         /^\/api\/skills\/[^/]+\/files$/.test(c.req.path));
     const identity =
       allowed && (await connector(database, auth, c.req.raw.headers));
-    if (identity) c.set("userId", identity.userId);
+    if (identity) {
+      c.set("userId", identity.userId);
+      c.set("connector", identity);
+    }
     return next();
   });
   const client = github(fetcher);
@@ -1384,6 +1389,7 @@ export function createApp(
         c.get("access"),
         api.listQuery.parse(c.req.query()).created === "me",
         c.req.query("shared") === "me",
+        !!c.get("connector"),
       ),
     ),
   );
@@ -1398,7 +1404,14 @@ export function createApp(
     );
   });
   app.get("/api/skills/:name", async (c) =>
-    c.json(await readSkill(db, c.get("access"), c.req.param("name"))),
+    c.json(
+      await readSkill(
+        db,
+        c.get("access"),
+        c.req.param("name"),
+        !!c.get("connector"),
+      ),
+    ),
   );
   app.put("/api/skills/:name/files", async (c) =>
     c.json(
@@ -1485,6 +1498,13 @@ export function createApp(
                 rows.length
               )
                 throw new SkillError(400, "Choose each subject once.");
+              const prior =
+                grant === stackGrant
+                  ? await tx
+                      .select()
+                      .from(stackGrant)
+                      .where(eq(stackGrant.stackId, id))
+                  : [];
               await tx.delete(grant).where(eq(key, id));
               if (rows.length) {
                 if (grant === skillGrant)
@@ -1492,9 +1512,18 @@ export function createApp(
                     .insert(skillGrant)
                     .values(rows.map((r) => ({ ...r, skillId: id })));
                 else
-                  await tx
-                    .insert(stackGrant)
-                    .values(rows.map((r) => ({ ...r, stackId: id })));
+                  await tx.insert(stackGrant).values(
+                    rows.map((r) => {
+                      const previous = prior.find(
+                        (g) => g.kind === r.kind && g.subjectId === r.subjectId,
+                      );
+                      return {
+                        ...r,
+                        stackId: id,
+                        sharedBy: previous ? previous.sharedBy : a.userId,
+                      };
+                    }),
+                  );
               }
             }
             const grants = (
@@ -1562,7 +1591,14 @@ export function createApp(
   });
 
   app.get("/api/skills/:name/download", async (c) =>
-    download(await readSkill(db, c.get("access"), c.req.param("name"))),
+    download(
+      await readSkill(
+        db,
+        c.get("access"),
+        c.req.param("name"),
+        !!c.get("connector"),
+      ),
+    ),
   );
   app.get("/api/skills/:name/versions", async (c) =>
     c.json(await history(db, c.get("access"), c.req.param("name"))),
@@ -1615,9 +1651,14 @@ export function createApp(
               name: stack.name,
               description: stack.description,
               level: p.fields.access,
+              ...stackStatus(c.get("access")),
+              createdByMe: p.fields.createdByMe,
+              creator: user.name,
+              originUrl: stack.originUrl,
               skillCount: sql<number>`(${visibleCount})`.mapWith(Number),
             })
             .from(stack)
+            .leftJoin(user, eq(user.id, stack.createdBy))
             .where(p.scope)
             .orderBy(stack.name);
         },
@@ -1896,7 +1937,11 @@ export function createApp(
     a: Access,
     p: Awaited<ReturnType<typeof skillPermission>>,
   ) {
-    const [row] = await tx.select().from(stack).where(eq(stack.id, p.id));
+    const [{ row, ...status }] = await tx
+      .select({ row: stack, creator: user.name, ...stackStatus(a) })
+      .from(stack)
+      .leftJoin(user, eq(user.id, stack.createdBy))
+      .where(eq(stack.id, p.id));
     const names = await tx
       .select({ name: skill.name })
       .from(stackSkill)
@@ -1915,6 +1960,7 @@ export function createApp(
       ).map((s) => [s.name, s]),
     );
     return {
+      ...status,
       name: row.name,
       description: row.description,
       origin: row.originUrl
@@ -1931,12 +1977,33 @@ export function createApp(
       skills: names.flatMap((s) => summaries.get(s.name) ?? []),
     };
   }
+  app.put("/api/stacks/:name/state", async (c) => {
+    const a = c.get("access"),
+      { on } = await body(c, z.object({ on: z.boolean() }));
+    return db.transaction(async (tx) => {
+      await lockWorkspace(tx, a.workspaceId);
+      const p = await skillPermission(tx, a, c.req.param("name"), stack);
+      await tx
+        .insert(stackState)
+        .values({ stackId: p.id, userId: a.userId, on })
+        .onConflictDoUpdate({
+          target: [stackState.stackId, stackState.userId],
+          set: { on },
+        });
+      return c.json({ on, isNew: false });
+    });
+  });
   app.on(["GET", "PUT", "DELETE"], "/api/stacks/:name", async (c) => {
     const a = c.get("access");
     const result = await db.transaction(async (tx) => {
       await lockWorkspace(tx, a.workspaceId);
       const p = await skillPermission(tx, a, c.req.param("name"), stack);
       const where = eq(stack.id, p.id);
+      if (c.req.method === "GET")
+        await tx
+          .insert(stackState)
+          .values({ stackId: p.id, userId: a.userId })
+          .onConflictDoNothing();
       if (c.req.method === "DELETE") {
         if (!p.canDelete)
           throw new SkillError(

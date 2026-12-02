@@ -1,6 +1,6 @@
 import { Textarea } from "./ui/textarea";
 import { z } from "zod";
-import { NewStack, stackList } from "../pages/stack";
+import { stackList } from "../pages/stack";
 import { agents } from "../../shared/skills";
 import { request, ago, useResource } from "../lib/api";
 import { useAction } from "../lib/action";
@@ -21,7 +21,7 @@ import {
   MenuContent,
 } from "./ui/menu";
 import { SidebarFooter } from "./ui/sidebar";
-import { useContext, useState } from "react";
+import { useCallback, useContext, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import {
   ChevronsUpDown,
@@ -108,10 +108,11 @@ export function AppShell() {
   const [open, setOpen] = useState(
     () => localStorage.getItem("sidebar-collapsed") !== "true",
   );
-  const [creating, create] = useState(false);
+
   const [stackRevision, setStackRevision] = useState(0);
-  const refreshStacks = () => setStackRevision((v) => v + 1);
+  const refreshStacks = useCallback(() => setStackRevision((v) => v + 1), []);
   const stacks = useResource("stacks", stackList, stackRevision);
+  const newCount = stacks.data?.filter((s) => s.isNew).length ?? 0;
   const rail = (label: string) =>
     open
       ? {}
@@ -181,22 +182,30 @@ export function AppShell() {
         <nav>
           <SidebarGroup>{links(views)}</SidebarGroup>
           <SidebarGroup caption={open ? "Stacks" : undefined}>
-            {stacks.data?.map(({ name }) => (
-              <SidebarItem
-                {...rail(name)}
-                key={name}
-                asChild
-                active={pathname === "/stacks/" + name}
-                icon={<Layers />}
-              >
-                <NavLink className="font-mono" to={"/stacks/" + name}>
-                  {open && name}
-                </NavLink>
-              </SidebarItem>
-            ))}
-            <SidebarAdd {...rail("New stack")} onClick={() => create(true)}>
-              {open && "New stack"}
-            </SidebarAdd>
+            {stacks.data
+              ?.filter((s) => s.on)
+              .map(({ name }) => (
+                <SidebarItem
+                  {...rail(name)}
+                  key={name}
+                  asChild
+                  active={pathname === "/stacks/" + name}
+                  icon={<Layers />}
+                >
+                  <NavLink className="font-mono" to={"/stacks/" + name}>
+                    {open && name}
+                  </NavLink>
+                </SidebarItem>
+              ))}
+            <SidebarItem
+              {...rail("All stacks")}
+              meta={open && newCount > 0 ? newCount + " new" : undefined}
+              asChild
+              active={pathname === "/stacks"}
+              icon={<Layers />}
+            >
+              <NavLink to="/stacks">{open && "All stacks"}</NavLink>
+            </SidebarItem>
           </SidebarGroup>
           <SidebarGroup caption={open ? "Workspace" : undefined}>
             {links(workspace)}
@@ -323,9 +332,7 @@ export function AppShell() {
         </SidebarFooter>
       </Sidebar>
       {feedback && <Feedback close={() => setFeedback(false)} />}
-      {creating && (
-        <NewStack refresh={refreshStacks} close={() => create(false)} />
-      )}
+
       {connecting && (
         <ConnectDialog
           onClose={() => {

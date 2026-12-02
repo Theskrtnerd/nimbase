@@ -10,6 +10,7 @@ import {
   workspace,
   skillGrant,
   stackGrant,
+  stackState,
   stack,
   stackSkill,
   team,
@@ -56,6 +57,19 @@ const matching = (
 export const stackCreatorCanEdit = sql`exists(select 1 from ${membership} where ${membership.userId}=${stack.createdBy} and ${membership.workspaceId}=${skill.workspaceId} and
     (${membership.role}='admin' or ${skill.createdBy}=${stack.createdBy} or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${skillGrant.level}='edit' and ${matching(skillGrant, stack.createdBy)})))`;
 
+export function stackStatus(a: Access) {
+  const state = sql`from ${stackState} where ${stackState.stackId}=${stack.id} and ${stackState.userId}=${a.userId}`;
+  const grants = sql`from ${stackGrant} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant, a.userId)}`;
+  const owner = sql<boolean>`coalesce(${stack.createdBy}=${a.userId},false)`;
+  return {
+    on: sql<boolean>`coalesce((select ${stackState.on} ${state}), ${stack.defaultOn} or ${owner})`,
+    isNew: sql<boolean>`not ${stack.defaultOn} and not ${owner} and not exists(select 1 ${state}) and exists(select 1 ${grants})`,
+    sharedBy: sql<
+      string | null
+    >`case when not ${owner} then (select ${user.name} from ${stackGrant} join ${user} on ${user.id}=${stackGrant.sharedBy} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant, a.userId)} order by ${stackGrant.kind}, ${stackGrant.subjectId} limit 1) end`,
+  };
+}
+
 function permissionPolicy(
   a: Access,
   resource: typeof skill | typeof stack,
@@ -76,7 +90,14 @@ function permissionPolicy(
     eq(resource.workspaceId, a.workspaceId),
     sql`(${canDelete} or exists(select 1 ${matches}))`,
   )!;
+  const stacks = sql`from ${stackSkill} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${stack.workspaceId}=${a.workspaceId} and (${admin} or ${stack.createdBy}=${a.userId} or exists(select 1 from ${stackGrant} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant, a.userId)}))`;
+  const enabled = stackStatus(a).on;
+  const reachesAgents = sql<boolean>`(${owner} or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant, a.userId)}) or exists(select 1 ${stacks} and ${enabled}))`;
   return {
+    reachesAgents,
+    offStack: sql<
+      string | null
+    >`case when not ${reachesAgents} then (select ${stack.name} ${stacks} and not ${enabled} order by ${stack.name} limit 1) end`,
     scope,
     canDelete,
     granted: sql`exists(select 1 ${matches})`,
@@ -105,12 +126,19 @@ export async function skillPermission(
   a: Access,
   name: string,
   resource: typeof skill | typeof stack = skill,
+  agent = false,
 ) {
   const p = await access(db, a, resource);
   const [row] = await db
     .select({ id: resource.id, level: p.fields.access, canDelete: p.canDelete })
     .from(resource)
-    .where(and(p.scope, eq(resource.name, name)));
+    .where(
+      and(
+        p.scope,
+        eq(resource.name, name),
+        agent ? p.reachesAgents : undefined,
+      ),
+    );
   if (!row)
     throw new SkillError(
       404,
@@ -243,7 +271,12 @@ const columns = {
 };
 function latest(db: Db, p: Policy) {
   return db
-    .selectDistinctOn([skill.name], { ...columns, ...p.fields })
+    .selectDistinctOn([skill.name], {
+      ...columns,
+      ...p.fields,
+      reachesAgents: p.reachesAgents,
+      offStack: p.offStack,
+    })
     .from(skill)
     .leftJoin(githubRepo, eq(skill.repoId, githubRepo.id))
     .innerJoin(version, eq(skill.id, version.skillId))
@@ -283,22 +316,44 @@ async function versionFiles(db: Db, id: string) {
     .where(eq(entry.versionId, id))
     .orderBy(entry.path);
 }
-export async function readSkill(db: Db, a: Access, name: string) {
-  return db.transaction(async (tx) => detail(tx, await access(tx, a), name), {
-    isolationLevel: "repeatable read",
-    accessMode: "read only",
-  });
+export async function readSkill(
+  db: Db,
+  a: Access,
+  name: string,
+  agent = false,
+) {
+  return db.transaction(
+    async (tx) => {
+      const result = await detail(tx, await access(tx, a), name);
+      if (agent && !result.reachesAgents)
+        throw new SkillError(
+          result.offStack ? 403 : 404,
+          result.offStack
+            ? "Turn on " + result.offStack + " to use this skill."
+            : "Skill not found.",
+        );
+      return result;
+    },
+    {
+      isolationLevel: "repeatable read",
+      accessMode: "read only",
+    },
+  );
 }
 export async function listSkills(
   db: Db,
   a: Access,
   mine: boolean,
   shared = false,
+  agent = false,
 ) {
-  return db.transaction((tx) => skillSummaries(tx, a, mine, shared), {
-    isolationLevel: "repeatable read",
-    accessMode: "read only",
-  });
+  return db.transaction(
+    (tx) => skillSummaries(tx, a, mine, shared, undefined, agent),
+    {
+      isolationLevel: "repeatable read",
+      accessMode: "read only",
+    },
+  );
 }
 export async function skillSummaries(
   db: Db,
@@ -306,12 +361,14 @@ export async function skillSummaries(
   mine: boolean,
   shared: boolean,
   names?: string[],
+  agent = false,
 ) {
   const p = await access(db, a);
   const rows = await latest(db, p)
     .where(
       and(
         p.scope,
+        agent ? p.reachesAgents : undefined,
         names ? inArray(skill.name, names) : undefined,
         shared ? and(sql`not (${p.fields.createdByMe})`, p.granted) : undefined,
         mine ? eq(skill.createdBy, a.userId) : undefined,
@@ -517,10 +574,10 @@ function versions(db: Db) {
     .from(version)
     .leftJoin(user, eq(user.id, version.authorUserId));
 }
-export async function history(db: Db, a: Access, name: string) {
+export async function history(db: Db, a: Access, name: string, agent = false) {
   return db.transaction(
     async (tx) => {
-      const { id } = await skillPermission(tx, a, name);
+      const { id } = await skillPermission(tx, a, name, skill, agent);
       return versions(tx)
         .where(eq(version.skillId, id))
         .orderBy(desc(version.number));

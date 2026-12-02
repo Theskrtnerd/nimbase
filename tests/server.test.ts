@@ -1,3 +1,4 @@
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { inviteMessage } from "../server/email.js";
 import { agentName } from "../server/mcp/routes.js";
 import { gzipTar } from "./tar.js";
@@ -13,6 +14,7 @@ import { createAuth } from "../server/auth.js";
 import { connect, migrate } from "../server/db/client.js";
 import {
   user as userTable,
+  stack as stackTable,
   invite as inviteTable,
   membership,
   oauthConsent,
@@ -1032,6 +1034,18 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   });
   await updateStack(["restricted"]);
   await stackGrants([{ ...direct, level: "edit" }]);
+  const stackList = async (member: typeof reader) =>
+    (await member.request("stacks")).json();
+  expect(await stackList(reader)).toMatchObject([
+    { on: false, isNew: true, sharedBy: "Hannah Lindqvist" },
+  ]);
+  expect(await stackList(creator)).toMatchObject([{ on: true, isNew: false }]);
+  expect(await (await reader.request(stackPath)).json()).toMatchObject({
+    on: false,
+    isNew: false,
+    sharedBy: "Hannah Lindqvist",
+  });
+  expect(await stackList(reader)).toMatchObject([{ isNew: false }]);
   expect((await reader.request(restricted)).status).toBe(200);
   await admin.request(restricted + "/access", "PUT", { grants: [] });
   for (const member of [reader, creator]) {
@@ -1047,6 +1061,72 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect(await (await reader.request("stacks")).json()).toMatchObject([
     { level: "use", skillCount: 2 },
   ]);
+  const agentGet = (path: string) =>
+    app.request("/api/" + path, {
+      headers: { authorization: "Bearer " + conn.token },
+    });
+  const switchStack = (on: boolean) =>
+    reader.request(stackPath + "/state", "PUT", { on });
+  expect(await initialize()).not.toContain("- guide:");
+  expect((await use()).content[0].text).toBe(
+    "Turn on ordered to use this skill.",
+  );
+  expect((await tool("find_skills", {})).content[0].text).toBe(
+    "No skills found.",
+  );
+  expect(await (await agentGet("skills")).json()).toEqual([]);
+  expect((await agentGet(path)).status).toBe(403);
+  await set([{ ...direct, level: "use" }]);
+  expect(await (await agentGet("skills")).json()).toMatchObject([
+    { name: "guide" },
+  ]);
+  await set([]);
+  const otherStack = "stacks/alternate";
+  await creator.request("stacks", "POST", { ...create, name: "alternate" });
+  await creator.request(otherStack, "PUT", { skills: ["guide"] });
+  await creator.request(otherStack + "/access", "PUT", {
+    grants: [{ ...direct, level: "use" }],
+  });
+  await reader.request(otherStack + "/state", "PUT", { on: true });
+  expect(await stackList(reader)).toMatchObject([
+    { on: true, isNew: false },
+    { on: false },
+  ]);
+  expect((await use()).content[0].text).toBe("Ready");
+  await creator.request(otherStack, "DELETE");
+  await switchStack(true);
+  expect(await initialize()).toContain("- guide:");
+  expect((await agentGet(path)).status).toBe(200);
+  await switchStack(false);
+  const adminConnection = await connection(
+    async (input, init) => app.fetch(new Request(input, init)),
+    admin.cookie,
+  );
+  const adminSkills = async () =>
+    (
+      await app.request("/api/skills", {
+        headers: { authorization: "Bearer " + adminConnection.token },
+      })
+    ).json();
+  expect(await adminSkills()).not.toContainEqual(
+    expect.objectContaining({ name: "guide" }),
+  );
+  await db.client
+    .update(stackTable)
+    .set({ defaultOn: true })
+    .where(
+      and(eq(stackTable.workspaceId, ws.id), eq(stackTable.name, "ordered")),
+    );
+  expect(await stackList(admin)).toMatchObject([{ on: true, isNew: false }]);
+  expect(await adminSkills()).toContainEqual(
+    expect.objectContaining({ name: "guide" }),
+  );
+  await admin.request(stackPath + "/state", "PUT", { on: false });
+  expect(await adminSkills()).not.toContainEqual(
+    expect.objectContaining({ name: "guide" }),
+  );
+  expect(await stackList(reader)).toMatchObject([{ on: false, isNew: false }]);
+  expect(await stackList(creator)).toMatchObject([{ on: true }]);
   expect((await reader.request("skills/restricted")).status).toBe(404);
   expect((await reader.request(stackPath, "PUT", { skills: [] })).status).toBe(
     403,
@@ -1315,7 +1395,7 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     canDelete: true,
     level: "edit",
   });
-  expect((await use()).content[0].text).toBe("Ready");
+  expect((await use()).content[0].text).toBe("Skill not found.");
   expect((await save()).isError).toBeFalsy();
   await admin.request(people + reader.userId, "PATCH", { role: "member" });
   expect((await reader.request(path)).status).toBe(404);
@@ -1804,4 +1884,38 @@ test("account removal preserves shared work in a former workspace", async () => 
     authorName: "Eli Ash",
     access: "edit",
   });
+});
+
+test("migration keeps existing stacks on and changes the default for new stacks", async () => {
+  const local = connect("", "memory://");
+  if (local.kind !== "pglite") throw Error("Expected PGlite");
+  const pg = local.client.$client;
+  try {
+    const migrations = readMigrationFiles({
+      migrationsFolder: "server/db/migrations",
+    });
+    const current = migrations.findIndex((m) =>
+      m.sql.some((s) => s.includes('CREATE TABLE "stack_state"')),
+    );
+    expect(current).toBeGreaterThan(0);
+    for (const migration of migrations.slice(0, current))
+      for (const statement of migration.sql) await pg.exec(statement);
+    await pg.exec("insert into workspace(id,name) values ('w','Vale')");
+    const insert = (name: string) =>
+      pg.query(
+        "insert into stack(id,workspace_id,name,description) values ($1,'w',$1,'Notes')",
+        [name],
+      );
+    await insert("legacy");
+    for (const statement of migrations[current].sql) await pg.exec(statement);
+    await insert("fresh");
+    expect(
+      (await pg.query("select name,default_on from stack order by name")).rows,
+    ).toEqual([
+      { name: "fresh", default_on: false },
+      { name: "legacy", default_on: true },
+    ]);
+  } finally {
+    await pg.close();
+  }
 });

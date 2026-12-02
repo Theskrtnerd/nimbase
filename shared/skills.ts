@@ -33,6 +33,8 @@ export const repoSyncReport = z.object({
   warnings: z.array(z.string()),
 });
 export const summary = z.object({
+  offStack: z.string().nullable().optional(),
+  reachesAgents: z.boolean().optional(),
   source: z
     .object({
       fullName: z.string(),

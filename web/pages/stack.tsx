@@ -49,8 +49,48 @@ import {
   TableRow,
   TableCell,
 } from "../components/ui/table";
-export const stackList = z.array(z.object({ name: skillName }));
-const stack = z.object({
+const status = z.object({
+  name: skillName,
+  on: z.boolean().default(true),
+  isNew: z.boolean().default(false),
+  sharedBy: z.string().nullish(),
+});
+export const stackList = z.array(status);
+function AgentSwitch({
+  name,
+  on,
+  changed,
+}: {
+  name: string;
+  on: boolean;
+  changed: (on: boolean) => void;
+}) {
+  const action = useAction();
+  return (
+    <>
+      <Segmented
+        aria-label="Used by my agents"
+        className="text-caption [&>button:first-child[data-state=on]]:bg-ink [&>button:first-child[data-state=on]]:text-paper h-6"
+        options={["On", "Off"]}
+        value={on ? "On" : "Off"}
+        disabled={action.busy}
+        onValueChange={(value) =>
+          action.run(async () => {
+            const result = await request(
+              "stacks/" + encodeURIComponent(name) + "/state",
+              z.object({ on: z.boolean() }),
+              "PUT",
+              { on: value === "On" },
+            );
+            changed(result.on);
+          })
+        }
+      />
+      {action.error && <span role="alert">{action.error}</span>}
+    </>
+  );
+}
+const stack = status.extend({
   name: skillName,
   description,
   level,
@@ -507,10 +547,16 @@ function AddSkills({
   );
 }
 const stacksIndex = z.array(
-  z.object({ name: skillName, description, skillCount: z.number() }),
+  status.extend({
+    description,
+    skillCount: z.number(),
+    creator: z.string().nullish(),
+    createdByMe: z.boolean().optional(),
+    originUrl: z.string().nullish(),
+  }),
 );
 export function Stacks() {
-  const { data, error } = useResource("stacks", stacksIndex);
+  const { data, error, setData } = useResource("stacks", stacksIndex);
   const refresh = useOutletContext<() => void>();
   const [creating, create] = useState(false);
   return (
@@ -527,13 +573,33 @@ export function Stacks() {
       <div className="p-6">
         {error ||
           (data && (
-            <Card>
+            <Card className="overflow-x-auto">
               {data.length ? (
-                <Table>
+                <Table className="min-w-170 table-fixed">
+                  <colgroup>
+                    <col className="w-[19%]" />
+                    <col />
+                    <col className="w-[7%]" />
+                    <col className="w-[21%]" />
+                    <col className="w-26" />
+                  </colgroup>
                   <thead>
                     <TableHeaderRow>
-                      {["Name", "Description", "Skills"].map((label) => (
-                        <TableHead key={label}>{label}</TableHead>
+                      {[
+                        "Name",
+                        "Description",
+                        "Skills",
+                        "From",
+                        "My agents",
+                      ].map((label) => (
+                        <TableHead
+                          key={label}
+                          className={
+                            label === "My agents" ? "text-right" : undefined
+                          }
+                        >
+                          {label}
+                        </TableHead>
                       ))}
                     </TableHeaderRow>
                   </thead>
@@ -541,18 +607,53 @@ export function Stacks() {
                     {data.map((row) => (
                       <TableRow
                         key={row.name}
-                        className="hover:bg-sub relative"
+                        className={row.on ? "hover:bg-sub" : "text-ink-faint"}
                       >
                         <TableCell className="font-mono">
                           <Link
-                            className="after:absolute after:inset-0"
+                            className="hover:underline"
                             to={"/stacks/" + row.name}
                           >
                             {row.name}
                           </Link>
+                          {row.isNew && (
+                            <span className="text-caption text-accent ml-2 font-sans">
+                              New
+                            </span>
+                          )}
                         </TableCell>
                         <TableCell>{row.description}</TableCell>
                         <TableCell>{row.skillCount}</TableCell>
+                        <TableCell>
+                          {row.createdByMe ? (
+                            "Created by you"
+                          ) : row.originUrl ? (
+                            <span className="inline-flex gap-1">
+                              <GitHubMark />
+                              {new URL(row.originUrl).pathname
+                                .split("/")
+                                .slice(1, 3)
+                                .join("/")}
+                            </span>
+                          ) : (
+                            (row.sharedBy ?? row.creator)
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <AgentSwitch
+                            {...row}
+                            changed={(on) => {
+                              setData((rows) =>
+                                rows?.map((r) =>
+                                  r.name === row.name
+                                    ? { ...r, on, isNew: false }
+                                    : r,
+                                ),
+                              );
+                              refresh();
+                            }}
+                          />
+                        </TableCell>
                       </TableRow>
                     ))}
                   </tbody>
@@ -587,6 +688,10 @@ function Detail({ name }: { name: string }) {
   };
   const skipped = updateSkipped ?? importSkipped;
   const data = detail.data;
+  const loaded = !!data;
+  useEffect(() => {
+    if (loaded) refresh?.();
+  }, [loaded, refresh]);
   const editable = (access.data?.level ?? data?.level) === "edit";
   async function saveSkills(skills: string[]) {
     detail.setData(await request(path, stack, "PUT", { skills }));
@@ -614,7 +719,16 @@ function Detail({ name }: { name: string }) {
           )}
           <header className="mb-5 flex items-center gap-2">
             <div className="flex-1">
-              <h1 className="text-title font-mono font-semibold">{name}</h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-title font-mono font-semibold">{name}</h1>
+                <AgentSwitch
+                  {...data}
+                  changed={(on) => {
+                    detail.setData({ ...data, on, isNew: false });
+                    refresh();
+                  }}
+                />
+              </div>
               <p>{data.description}</p>
               {data.origin && (
                 <a
@@ -633,6 +747,11 @@ function Detail({ name }: { name: string }) {
               <p className="text-label text-ink-faint">
                 {data.skills.length}{" "}
                 {data.skills.length === 1 ? "skill" : "skills"}
+                {!data.on &&
+                  " · Off for my agents" +
+                    (data.sharedBy
+                      ? " · " + data.sharedBy + " shared this with you"
+                      : "")}
               </p>
             </div>
             {editable && (
@@ -680,7 +799,9 @@ function Detail({ name }: { name: string }) {
           )}
           <Card>
             {data.skills.length ? (
-              <Table className="table-fixed">
+              <Table
+                className={data.on ? "table-fixed" : "table-fixed opacity-60"}
+              >
                 <colgroup>
                   <col className="w-56 max-lg:w-44" />
                   <col />

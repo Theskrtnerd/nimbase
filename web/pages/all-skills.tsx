@@ -27,6 +27,7 @@ import {
 } from "../components/ui/table";
 import { SkillEditor } from "../components/skill-editor";
 function audience(row: z.infer<typeof skillList>[number]) {
+  if (row.offStack) return "In " + row.offStack + " · off";
   const sharing = row.sharedWith;
   const grants = sharing?.workspace
     ? "Everyone"
@@ -129,7 +130,11 @@ export function AllSkills({
                     {data.map((row) => (
                       <TableRow
                         key={row.name}
-                        className="hover:bg-sub relative"
+                        className={
+                          row.reachesAgents === false
+                            ? "hover:bg-sub relative opacity-60"
+                            : "hover:bg-sub relative"
+                        }
                       >
                         <TableCell className="truncate font-mono">
                           <Link

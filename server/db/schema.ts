@@ -442,6 +442,7 @@ export const stack = pgTable(
   "stack",
   {
     id: id(),
+    defaultOn: boolean("default_on").notNull().default(false),
     workspaceId: workspaceRef(),
     name: text().notNull(),
     description: text().notNull(),
@@ -461,11 +462,26 @@ export const stackGrant = pgTable(
     stackId: text("stack_id")
       .notNull()
       .references(() => stack.id, { onDelete: "cascade" }),
+    sharedBy: text("shared_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
     kind: grantKind().notNull(),
     subjectId: text("subject_id").notNull(),
     level: grantLevel().notNull(),
   },
   (t) => [primaryKey({ columns: [t.stackId, t.kind, t.subjectId] })],
+);
+
+export const stackState = pgTable(
+  "stack_state",
+  {
+    stackId: text("stack_id")
+      .notNull()
+      .references(() => stack.id, { onDelete: "cascade" }),
+    userId: userRef("user_id"),
+    on: boolean("on"),
+  },
+  (t) => [primaryKey({ columns: [t.stackId, t.userId] })],
 );
 
 export const stackSkill = pgTable(

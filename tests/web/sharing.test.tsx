@@ -514,6 +514,7 @@ test("creates a stack, adds skills, shares it and deletes it", async () => {
     "PUT stacks/bundle": { ...bundle, skills: [detail] },
     "DELETE stacks/bundle": {},
   });
+  await user.click(await screen.findByRole("link", { name: "All stacks" }));
   await user.click(await button("New stack"));
   await user.type(screen.getByLabelText("Name"), "bundle");
   await user.type(screen.getByLabelText("Description"), bundle.description);
@@ -983,6 +984,7 @@ test("chooses a marketplace plugin and prefills its stack", async () => {
       ],
     },
   });
+  await user.click(await screen.findByRole("link", { name: "All stacks" }));
   await user.click(await button("New stack"));
   await user.click(screen.getByText("From GitHub"));
   await user.type(screen.getByLabelText("Public GitHub link"), "fern/library");
@@ -1071,4 +1073,49 @@ test("selects available upstream changes and leaves local edits and removals unc
   await check();
   await screen.findByText("Up to date.");
   await button("Close");
+});
+
+test("switches a shared stack from the list and its page", async () => {
+  const off = {
+    ...bundle,
+    on: false,
+    isNew: true,
+    sharedBy: colleague.name,
+    skillCount: 1,
+    skills: [detail],
+  };
+  const { user, routes } = open("/stacks", {
+    stacks: [off],
+    "PUT stacks/bundle/state": { on: true },
+    "stacks/bundle": { ...off, isNew: false, on: true },
+    "stacks/bundle/access": permission,
+  });
+  const nav = within(await screen.findByRole("navigation"));
+  expect(await nav.findByText("1 new")).toBeTruthy();
+  expect(nav.queryByRole("link", { name: "bundle" })).toBeNull();
+  const row = within(await screen.findByRole("row", { name: /bundle/ }));
+  expect(row.getByText("New")).toBeTruthy();
+  routes.stacks = [{ ...off, on: true, isNew: false }];
+  await user.click(row.getByRole("radio", { name: "On" }));
+  await user.click(await nav.findByRole("link", { name: "bundle" }));
+  routes["PUT stacks/bundle/state"] = { on: false };
+  routes.stacks = [{ ...off, isNew: false }];
+  await user.click(await screen.findByRole("radio", { name: "Off" }));
+  expect(
+    await screen.findByText(
+      /Off for my agents · Ash Vale shared this with you/,
+    ),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(nav.queryByRole("link", { name: "bundle" })).toBeNull(),
+  );
+  expect(nav.queryByText("1 new")).toBeNull();
+});
+
+test("dims a skill available through an off stack", async () => {
+  open("/", {
+    skills: [{ ...detail, offStack: "bundle", reachesAgents: false }],
+  });
+  const cell = await screen.findByRole("cell", { name: "In bundle · off" });
+  expect(cell.closest("tr")?.classList.contains("opacity-60")).toBe(true);
 });
