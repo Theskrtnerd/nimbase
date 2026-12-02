@@ -26,7 +26,7 @@ Call save_skill with:
 - files: optional extra text files. Files you do not mention are kept.
 - message: one line saying what changed, such as "Add the billing rule".
 
-Before you update a skill, read its current version with use_skill and change only what is needed. A save is live at once for everyone who can use the skill, and each save is a numbered version.
+Before you update a skill, read its current version with get_skill and change only what is needed. A save is live at once for everyone who can use the skill, and each save is a numbered version.
 
 Never put secrets, keys or personal data in a skill.
 
@@ -35,6 +35,12 @@ Never put secrets, keys or personal data in a skill.
 A person can import a skill from a public GitHub link in the web app.
 
 A new skill is private to the person who saved it. When they want others to have it, call share_skill with the skill's name, who to share it with (workspace for everyone, a member's email, or a team's name) and a level: use or edit. If the person has not said who should get it, ask.
+
+## Stacks
+
+A stack is a named, ordered list of skills. Call list_stacks to find one and get_stack to read it. Use save_stack to create or patch one with add_skills and remove_skills. Pass stack to save_skill to save straight into one. set_stack_on controls the person’s own switch. Change a stack from a connected GitHub repo in that repo.
+
+Use delete only when the person asks. It cannot be undone.
 
 ## History
 

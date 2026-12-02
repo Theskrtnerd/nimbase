@@ -1,3 +1,4 @@
+import { saveIntoStack } from "./stacks.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { gunzipSync } from "node:zlib";
@@ -15,9 +16,14 @@ function signature(secret: string, payload: string) {
     .update("upload:" + payload)
     .digest("base64url");
 }
-export function uploadToken(secret: string, access: Access, agent: string) {
+export function uploadToken(
+  secret: string,
+  access: Access,
+  agent: string,
+  stack?: string,
+) {
   const payload = Buffer.from(
-    JSON.stringify({ ...access, agent, expires: Date.now() + 600000 }),
+    JSON.stringify({ ...access, agent, stack, expires: Date.now() + 600000 }),
   ).toString("base64url");
   return payload + "." + signature(secret, payload);
 }
@@ -37,6 +43,7 @@ function credential(secret: string, token: string) {
           userId: z.string().min(1),
           workspaceId: z.string().min(1),
           agent: z.string(),
+          stack: z.string().optional(),
           expires: z.int(),
         })
         .parse(JSON.parse(Buffer.from(match[1], "base64url").toString()));
@@ -179,32 +186,42 @@ export async function upload(
   request: Request,
 ) {
   try {
-    const { userId, workspaceId, agent } = credential(secret, token);
+    const { userId, workspaceId, agent, stack } = credential(secret, token);
     const { files, skipped } = await archive(request);
     const { name } = skillMetadata(files);
     let unchanged = false;
-    const saved = await saveSkill(
+    const { saved, added } = await saveIntoStack(
       db,
       { userId, workspaceId },
       name,
-      {
-        kind: "files",
-        files,
-        message:
-          Buffer.from(request.headers.get("x-message") ?? "", "latin1")
-            .toString()
-            .trim() || "Upload skill folder",
-      },
-      agent,
-      () => {
-        unchanged = true;
-      },
+      stack,
+      (tx) =>
+        saveSkill(
+          tx,
+          { userId, workspaceId },
+          name,
+          {
+            kind: "files",
+            files,
+            message:
+              Buffer.from(request.headers.get("x-message") ?? "", "latin1")
+                .toString()
+                .trim() || "Upload skill folder",
+          },
+          agent,
+          () => {
+            unchanged = true;
+          },
+        ),
     );
     const line = unchanged
       ? `${name} is already up to date (v${saved.version}).`
       : `Saved ${name} v${saved.version} at ${origin}/skills/${name}`;
     return new Response(
       line +
+        (added
+          ? (unchanged ? " Added to " : " and added to ") + stack + "."
+          : "") +
         (skipped.length ? "\nSkipped (not text): " + skipped.join(", ") : ""),
     );
   } catch (e) {

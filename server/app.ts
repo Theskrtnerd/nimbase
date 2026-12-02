@@ -1,5 +1,16 @@
+import {
+  replaceStack,
+  deleteResource,
+  localStack,
+  listStacks,
+  stackDetail,
+  setStackOn,
+  createStack,
+  stackInput,
+  readSyncReport,
+} from "./stacks.js";
 import { deleteAccount, workspaceFiles, discardUnused } from "./settings.js";
-import { githubLink, publicArchive } from "./public-import.js";
+import { publicArchive } from "./public-import.js";
 import { recordFeedback, feedbackMessage } from "./feedback.js";
 import { rateLimit } from "./db/schema.js";
 import { github, installState, validState, matches } from "./github.js";
@@ -46,13 +57,10 @@ import {
   setPublicLink,
   skillPermission,
   requireEdit,
-  requireLocal,
   lockWorkspace,
   type Db,
   listSkills,
-  skillSummaries,
   usageReport,
-  stackStatus,
   readSkill,
   detail as skillDetail,
   saveSkill,
@@ -569,13 +577,6 @@ export function createApp(
         ...readSyncReport(row?.problems),
       };
     });
-  }
-  function readSyncReport(value: string | null | undefined) {
-    try {
-      return api.repoSyncReport.parse(JSON.parse(value ?? "null"));
-    } catch {
-      return { problems: [], warnings: [] };
-    }
   }
   app.get("/api/github/repos", async (c) => {
     const member = await db.transaction((tx) =>
@@ -1413,31 +1414,6 @@ export function createApp(
         return c.json({ message: "Try again in a minute." }, 429);
       await next();
     });
-  const stackInput = api.createSkill.pick({ name: true, description: true });
-  async function createStack(
-    tx: Db,
-    a: Access,
-    input: z.infer<typeof stackInput> &
-      Partial<
-        Pick<
-          typeof stack.$inferInsert,
-          "originUrl" | "originSha" | "originVersion"
-        >
-      >,
-  ) {
-    await access(tx, a, stack);
-    const [row] = await tx
-      .insert(stack)
-      .values({ ...input, workspaceId: a.workspaceId, createdBy: a.userId })
-      .onConflictDoNothing()
-      .returning({
-        id: stack.id,
-        name: stack.name,
-        description: stack.description,
-      });
-    if (!row) throw new SkillError(409, "Choose another stack name.");
-    return row;
-  }
   app.on(["GET", "POST"], "/api/imports/stack/:token", async (c) => {
     const a = c.get("access");
     return db.transaction(
@@ -1919,13 +1895,7 @@ export function createApp(
     await db.transaction(async (tx) => {
       await lockWorkspace(tx, a.workspaceId);
       const p = await skillPermission(tx, a, c.req.param("name"));
-      await requireLocal(tx, p.id);
-      if (!p.canDelete)
-        throw new SkillError(
-          403,
-          "Only the creator or an admin can delete this skill.",
-        );
-      await tx.delete(skill).where(eq(skill.id, p.id));
+      await deleteResource(tx, skill, p);
     });
     return c.body(null, 204);
   });
@@ -1982,35 +1952,7 @@ export function createApp(
       },
     );
   app.get("/api/stacks", async (c) =>
-    c.json(
-      await db.transaction(
-        async (tx) => {
-          const p = await access(tx, c.get("access"), stack);
-          const visible = await access(tx, c.get("access"));
-          const visibleCount = tx
-            .select({ total: count() })
-            .from(stackSkill)
-            .innerJoin(skill, eq(skill.id, stackSkill.skillId))
-            .where(and(eq(stackSkill.stackId, stack.id), visible.scope));
-          return tx
-            .select({
-              name: stack.name,
-              description: stack.description,
-              level: p.fields.access,
-              ...stackStatus(c.get("access")),
-              createdByMe: p.fields.createdByMe,
-              creator: user.name,
-              originUrl: stack.originUrl,
-              skillCount: sql<number>`(${visibleCount})`.mapWith(Number),
-            })
-            .from(stack)
-            .leftJoin(user, eq(user.id, stack.createdBy))
-            .where(p.scope)
-            .orderBy(stack.name);
-        },
-        { isolationLevel: "repeatable read", accessMode: "read only" },
-      ),
-    ),
+    c.json(await listStacks(db, c.get("access"))),
   );
   app.post("/api/stacks", async (c) => {
     const input = await body(c, stackInput),
@@ -2279,98 +2221,24 @@ export function createApp(
         });
       },
     );
-  async function stackDetail(
-    tx: Db,
-    a: Access,
-    p: Awaited<ReturnType<typeof skillPermission>>,
-  ) {
-    const [{ row, ...status }] = await tx
-      .select({ row: stack, creator: user.name, ...stackStatus(a) })
-      .from(stack)
-      .leftJoin(user, eq(user.id, stack.createdBy))
-      .where(eq(stack.id, p.id));
-    const names = await tx
-      .select({ name: skill.name })
-      .from(stackSkill)
-      .innerJoin(skill, eq(stackSkill.skillId, skill.id))
-      .where(eq(stackSkill.stackId, p.id))
-      .orderBy(stackSkill.position);
-    const summaries = new Map(
-      (
-        await skillSummaries(
-          tx,
-          a,
-          false,
-          false,
-          names.map((s) => s.name),
-        )
-      ).map((s) => [s.name, s]),
-    );
-    return {
-      ...status,
-      name: row.name,
-      description: row.description,
-      connection: row.repoId
-        ? {
-            id: row.repoId,
-            syncedAt: row.syncedAt,
-            problems: readSyncReport(row.problems).problems,
-          }
-        : undefined,
-      origin: row.originUrl
-        ? {
-            url: row.originUrl,
-            repo: githubLink(row.originUrl).repo,
-            folder: githubLink(row.originUrl).folder,
-            sha: row.originSha,
-            version: row.originVersion ?? undefined,
-          }
-        : undefined,
-      level: p.level,
-      canDelete: p.canDelete,
-      skills: names.flatMap((s) => summaries.get(s.name) ?? []),
-    };
-  }
   app.put("/api/stacks/:name/state", async (c) => {
     const a = c.get("access"),
       { on } = await body(c, z.object({ on: z.boolean() }));
-    return db.transaction(async (tx) => {
-      await lockWorkspace(tx, a.workspaceId);
-      const p = await skillPermission(tx, a, c.req.param("name"), stack);
-      await tx
-        .insert(stackState)
-        .values({ stackId: p.id, userId: a.userId, on })
-        .onConflictDoUpdate({
-          target: [stackState.stackId, stackState.userId],
-          set: { on },
-        });
-      return c.json({ on, isNew: false });
-    });
+    return c.json(await setStackOn(db, a, c.req.param("name"), on));
   });
   app.on(["GET", "PUT", "DELETE"], "/api/stacks/:name", async (c) => {
     const a = c.get("access");
     const result = await db.transaction(async (tx) => {
       await lockWorkspace(tx, a.workspaceId);
       const p = await skillPermission(tx, a, c.req.param("name"), stack);
-      const where = eq(stack.id, p.id);
       if (c.req.method === "GET")
         await tx
           .insert(stackState)
           .values({ stackId: p.id, userId: a.userId })
           .onConflictDoNothing();
-      if (
-        c.req.method !== "GET" &&
-        (await tx.select({ repoId: stack.repoId }).from(stack).where(where))[0]
-          ?.repoId
-      )
-        throw new SkillError(403, "Edited in GitHub.");
+      if (c.req.method !== "GET") await localStack(tx, p.id);
       if (c.req.method === "DELETE") {
-        if (!p.canDelete)
-          throw new SkillError(
-            403,
-            "Only the creator or an admin can delete this stack.",
-          );
-        await tx.delete(stack).where(where);
+        await deleteResource(tx, stack, p);
         return null;
       }
       if (c.req.method === "PUT") {
@@ -2382,20 +2250,7 @@ export function createApp(
             skills: z.array(api.skillName).optional(),
           }),
         );
-        if (description)
-          await tx.update(stack).set({ description }).where(where);
-        if (skills) {
-          if (new Set(skills).size !== skills.length)
-            throw new SkillError(400, "Choose each skill once.");
-          const rows = [];
-          for (const [position, name] of skills.entries()) {
-            const permission = await skillPermission(tx, a, name);
-            requireEdit(permission.level);
-            rows.push({ position, skillId: permission.id, stackId: p.id });
-          }
-          await tx.delete(stackSkill).where(eq(stackSkill.stackId, p.id));
-          if (rows.length) await tx.insert(stackSkill).values(rows);
-        }
+        await replaceStack(tx, a, p.id, description, skills);
       }
       return stackDetail(tx, a, p);
     });

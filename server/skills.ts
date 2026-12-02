@@ -178,7 +178,7 @@ function document(
       "---\n" + stringify({ name, description }) + "---\n" + instructions,
   };
 }
-const header = /^---\r?\n([\s\S]*?)^---\r?$(?:\n|$)/m;
+export const header = /^---\r?\n([\s\S]*?)^---\r?$(?:\n|$)/m;
 export function validate(name: string, files: File[]) {
   if (files.length > 200) throw new SkillError(400, "Use at most 200 files.");
   let total = 0;
