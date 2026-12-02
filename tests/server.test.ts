@@ -1,3 +1,4 @@
+import { guides } from "../server/mcp/guide.js";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { inviteMessage } from "../server/email.js";
 import { agentName } from "../server/mcp/routes.js";
@@ -349,6 +350,10 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     instructions: "Private",
   });
   expect((await call("use_skill", { name: "private" })).isError).toBe(true);
+  for (const [topic, text] of Object.entries(guides))
+    expect((await call("get_guide", { topic })).content[0].text).toBe(text);
+  expect((await call("get_guide", { topic: "unknown" })).isError).toBe(true);
+  expect((await call("get_guide")).content[0].text).toBe(guides.nimbase);
   expect((await call("get_guide")).content[0].text).toContain("# Nimbase");
   expect((await call("find_skills")).content[0].text).toBe("No skills found.");
   const input = {
@@ -1047,6 +1052,12 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     });
   const switchStack = (on: boolean) =>
     reader.request(stackPath + "/state", "PUT", { on });
+  const search = async (query: string) =>
+    (await tool("find_skills", { query })).content[0].text as string;
+  expect(await initialize()).toContain(
+    "Stacks that are off for you: ordered. find_skills says how to turn one on.",
+  );
+  expect(await search("extra absent")).toContain("Not listed: 1 skill");
   expect(await initialize()).not.toContain("- guide:");
   expect((await use()).content[0].text).toBe(
     "Turn on ordered to use this skill.",
@@ -1060,6 +1071,11 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect(await (await agentGet("skills")).json()).toMatchObject([
     { name: "guide" },
   ]);
+  expect(await search("unrelated")).toBe(
+    'No skill matches "unrelated". All 1 skills:\n' +
+      (await tool("find_skills", {})).content[0].text,
+  );
+  expect(await search("guide absent")).not.toContain("Not listed");
   await set([]);
   const otherStack = "stacks/alternate";
   await creator.request("stacks", "POST", { ...create, name: "alternate" });
@@ -1075,6 +1091,12 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   expect((await use()).content[0].text).toBe("Ready");
   await creator.request(otherStack, "DELETE");
   await switchStack(true);
+  expect(await initialize()).not.toContain("Stacks that are off");
+  const ranked = await search("draft guide unrelated");
+  expect(ranked.split("\n").map((line) => line.split(" · ")[0])).toEqual([
+    "guide",
+    "extra",
+  ]);
   expect(await initialize()).toContain("- guide:");
   expect((await agentGet(path)).status).toBe(200);
   await switchStack(false);

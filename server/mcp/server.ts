@@ -26,7 +26,8 @@ export async function handleMcp(
     access &&
     z.object({ method: z.literal("initialize") }).safeParse(message).success
   ) {
-    const skills = await listSkills(db, access, false, false, true);
+    const all = await listSkills(db, access, false);
+    const skills = all.filter((s) => s.reachesAgents);
     if (skills.length) listing = "\n\nSkills in this workspace:";
     for (const [index, skill] of skills.entries()) {
       const line =
@@ -43,12 +44,20 @@ export async function handleMcp(
       }
       listing += line;
     }
+    const off = [
+      ...new Set(all.filter((s) => s.offStack).flatMap((s) => s.stacks ?? [])),
+    ].sort();
+    if (off.length)
+      listing +=
+        "\nStacks that are off for you: " +
+        off.join(", ") +
+        ". find_skills says how to turn one on.";
   }
   const server = new McpServer(
     { name: "Nimbase", version: "1" },
     {
       instructions:
-        "Nimbase holds this team's agent skills: the team's own instructions for how to do a kind of task, such as writing release notes or reviewing code. Before you start a task, call find_skills to see whether the team has a skill for it. If one fits, call use_skill and follow it. Call get_guide before you save a skill." +
+        "Nimbase holds this team's agent skills, grouped into stacks: the team's own instructions for how to do a kind of task, such as writing release notes or reviewing code. Before you start a task, call find_skills to see whether the team has a skill for it, even when the task looks routine: the team's way may differ from yours. If one fits, call use_skill and follow it. Before you change anything in Nimbase, call get_guide." +
         listing,
     },
   );

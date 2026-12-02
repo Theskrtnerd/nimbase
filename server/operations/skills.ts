@@ -1,3 +1,4 @@
+import { searchSkills } from "./search.js";
 import { editableStack, saveIntoStack } from "../stacks.js";
 import { skill, stack as stackTable, skillUse } from "../db/schema.js";
 import { eq } from "drizzle-orm";
@@ -33,12 +34,11 @@ export const skillOperations = [
         .string()
         .optional()
         .describe(
-          "Words to match in a skill's name or description. Leave out to list every skill.",
+          "Words about the task. Skills matching more of them come first. Leave out to list every skill.",
         ),
     }),
 
     run: async ({ access: a, db }, { query, stack }) => {
-      const words = (query ?? "").toLowerCase().trim().split(/\s+/);
       let off = false;
       if (stack) {
         const p = await skillPermission(db, a, stack, stackTable).catch((e) => {
@@ -55,14 +55,17 @@ export const skillOperations = [
           .where(eq(stackTable.id, p.id));
         off = !state.on;
       }
-      const rows = (await listSkills(db, a, false)).filter(
-        (s) =>
-          (!stack || s.stacks?.includes(stack)) &&
-          words.every((w) =>
-            (s.name + " " + s.description).toLowerCase().includes(w),
-          ),
+      const all = (await listSkills(db, a, false)).filter((s) =>
+        stack ? s.stacks?.includes(stack) : s.reachesAgents || s.offStack,
       );
+      const matches = query?.trim() ? searchSkills(all, query) : all;
+      const fallback = matches.length === 0 && all.length > 0;
+      const rows = fallback ? all : matches;
       const lines = rows.filter((s) => stack || s.reachesAgents).map(skillLine);
+      if (fallback)
+        lines.unshift(
+          `No skill matches "${query}". All ${lines.length} skills:`,
+        );
       if (off)
         lines.unshift(
           stack +
@@ -214,7 +217,7 @@ export const skillOperations = [
     effect: "replace",
     title: "Save a skill",
     description:
-      "Create a skill, or save a new version of an existing one. The save is live at once for everyone who can use the skill. For folders on disk, use upload_link.",
+      "Create a skill, or save a new version of an existing one. The save is live at once for everyone who can use the skill. For folders on disk, use upload_link. Read get_guide topic writing-skills first.",
     input: agentSave.extend({
       stack: skillName.optional().describe("The stack to add this skill to."),
       name: agentSave.shape.name.describe(

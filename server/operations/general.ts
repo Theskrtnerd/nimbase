@@ -1,16 +1,31 @@
 import { operation } from "./define.js";
 import { z } from "zod";
-import { guide } from "../mcp/guide.js";
+import { guides } from "../mcp/guide.js";
 import { recordFeedback, feedbackMessage } from "../feedback.js";
 export const get_guide = operation({
   name: "get_guide",
   effect: "read",
   title: "Read the guide",
   description:
-    "Read how to use Nimbase, this team's registry of agent skills. Call it once before any other Nimbase tool.",
-  input: z.object({}),
+    "Read how to use Nimbase. Call it with no topic before you change anything, then with the topic for the job.",
+  input: z.object({
+    topic: z
+      .enum([
+        "nimbase",
+        "writing-skills",
+        "building-a-stack",
+        "sharing",
+        "importing",
+        "reviewing",
+        "local-files",
+      ])
+      .optional()
+      .describe(
+        "nimbase: getting started; building-a-stack: assemble a stack; writing-skills: manage skills; sharing: manage access; importing: import and update; reviewing: review usage; local-files: sync with the CLI.",
+      ),
+  }),
 
-  run: () => guide,
+  run: (_, { topic = "nimbase" }) => guides[topic],
 });
 export const report_issue = operation({
   name: "report_issue",
