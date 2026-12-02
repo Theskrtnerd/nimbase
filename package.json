@@ -63,6 +63,7 @@
     "vitest": "^5.1.2"
   },
   "scripts": {
+    "evals": "node --import tsx evals/run.ts",
     "dev": "concurrently -k \"node --env-file-if-exists=.env --import tsx --watch server/index.ts\" vite",
     "build": "vite build && tsc -p tsconfig.build.json",
     "start": "NODE_ENV=production node --env-file-if-exists=.env dist/server/index.js",

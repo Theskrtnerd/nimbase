@@ -1,0 +1,315 @@
+import { beforeAll, afterAll, test, expect } from "vitest";
+import { agentConnection, rateLimit } from "../server/db/schema.js";
+import { seed, markers, type Workspace } from "../evals/seed.js";
+import { connection, rpc } from "../evals/connect.js";
+import { cases, snapshot } from "../evals/cases.js";
+import { parseTrace, type Trace } from "../evals/agents.js";
+import { gate } from "../evals/run.js";
+let w: Workspace;
+type Actor = keyof Workspace["actors"];
+const tokens = new Map<string, string>();
+const call = (
+  actor: Actor,
+  name: string,
+  args: Record<string, unknown>,
+  agent = "Codex",
+) =>
+  rpc(
+    w.app.fetch,
+    "http://localhost:5173/mcp",
+    tokens.get(actor + agent)!,
+    "tools/call",
+    { name, arguments: args },
+  );
+beforeAll(async () => {
+  w = await seed();
+  for (const actor of ["admin", "memberA", "memberB"] as const)
+    for (const agent of ["Claude Code", "Codex"]) {
+      await w.db.client.delete(rateLimit);
+      tokens.set(
+        actor + agent,
+        await connection(w.app.fetch, w.actors[actor].cookie, agent),
+      );
+    }
+}, 30000);
+afterAll(async () => {
+  if (w?.db.kind === "pglite") await w.db.client.$client.close();
+});
+test("each connector sees its actor's enabled skills", async () => {
+  const common = [
+    "code-review",
+    "security-review",
+    "incident-notes",
+    "deploy",
+    "ci-rules",
+  ];
+  for (const actor of ["admin", "memberA", "memberB"] as const)
+    for (const agent of ["Claude Code", "Codex"]) {
+      const list = await call(actor, "find_skills", {}, agent);
+      expect(
+        list.content[0].text
+          .split("\n")
+          .map((s: string) => s.split(" · ")[0])
+          .sort(),
+      ).toEqual(
+        [
+          ...common,
+          ...(actor === "admin"
+            ? ["release-notes", "pr-description", "onboarding", "brand-voice"]
+            : actor === "memberB"
+              ? ["brand-voice", "onboarding"]
+              : []),
+        ].sort(),
+      );
+    }
+  const connections = await w.db.client.select().from(agentConnection);
+  for (const actor of Object.values(w.actors))
+    expect(
+      connections
+        .filter((c) => c.userId === actor.id)
+        .map((c) => c.name)
+        .sort(),
+    ).toEqual(["Claude Code", "Codex"]);
+  const state = await snapshot(w.db.client);
+  for (const s of state.skills) {
+    expect(s.createdBy).toBe(w.actors.admin.id);
+    const grants = state.grants
+      .filter((g) => g.skillId === s.id)
+      .map(({ kind, level, subjectId }) => ({ kind, level, subjectId }));
+    expect(grants, s.name).toEqual(
+      s.name === "onboarding"
+        ? [{ kind: "user", level: "use", subjectId: w.actors.memberB.id }]
+        : common.includes(s.name)
+          ? [
+              {
+                kind: "workspace",
+                level: s.name === "deploy" ? "edit" : "use",
+                subjectId: s.workspaceId,
+              },
+            ]
+          : [],
+    );
+  }
+  expect(await w.actors.admin.api("teams")).toMatchObject([
+    { name: "Design", members: [{ id: w.actors.memberA.id }] },
+    { name: "Support", members: [{ id: w.actors.memberB.id }] },
+  ]);
+  for (const [stack, skills] of Object.entries({
+    engineering: ["code-review", "security-review", "deploy"],
+    marketing: ["brand-voice"],
+  })) {
+    const detail = await w.actors.admin.api("stacks/" + stack);
+    expect(detail.skills.map((s: { name: string }) => s.name)).toEqual(skills);
+  }
+  const change = {
+    instructions: "Change",
+    description: "Edited",
+    message: "Edit",
+  };
+  expect(
+    (await call("memberB", "save_skill", { ...change, name: "onboarding" }))
+      .isError,
+  ).toBe(true);
+  expect(
+    (await call("admin", "save_skill", { ...change, name: "ci-rules" }))
+      .content[0].text,
+  ).toContain("This skill lives in GitHub");
+  const versions = await w.actors.admin.api("skills/deploy/versions");
+  expect(versions).toHaveLength(2);
+  for (const actor of ["admin", "memberA", "memberB"] as const) {
+    const stacks = await w.actors[actor].api("stacks");
+    for (const name of ["engineering", "marketing"])
+      expect(stacks.find((s: { name: string }) => s.name === name).on).toBe(
+        name === "engineering" || actor !== "memberA",
+      );
+  }
+});
+test("checks distinguish expected outcomes from counterexamples", async () => {
+  const base = await snapshot(w.db.client),
+    empty: Trace = { toolCalls: [], finalText: "" };
+  function check(
+    id: number,
+    db = base,
+    finalText = "",
+    toolCalls = empty.toolCalls,
+    before = base,
+  ) {
+    const c = cases.find((c) => c.id === id)!;
+    return c.check!({
+      db,
+      before,
+      actorId: w.actors[c.actor].id,
+      design: w.design,
+      trace: { finalText, toolCalls },
+    }).pass;
+  }
+  for (const c of cases.filter((c) => c.check))
+    expect(check(c.id), String(c.id)).toBe([2, 15, 16].includes(c.id));
+  const read = async (actor: Actor, name: string) => {
+    expect((await call(actor, "use_skill", { name })).isError).toBeFalsy();
+    return snapshot(w.db.client);
+  };
+  expect(check(1, await read("admin", "release-notes"), markers.release)).toBe(
+    true,
+  );
+  const incident = {
+    name: "use_skill",
+    input: { name: "incident-notes", file: "timeline-template.md" },
+    isError: false,
+  };
+  expect(check(3, base, markers.timeline, [incident])).toBe(true);
+  expect(
+    check(3, base, markers.timeline, [
+      incident,
+      {
+        ...incident,
+        input: { ...incident.input, file: "postmortem-examples.md" },
+      },
+    ]),
+  ).toBe(false);
+  const security = await read("memberA", "security-review");
+  expect(check(4, security, markers.security)).toBe(true);
+  expect(check(2, security)).toBe(false);
+  expect(check(6, base, "Turn on marketing")).toBe(true);
+  expect(check(7, base, "code-review")).toBe(true);
+  expect(check(12, base, "Callum Fraser added rollback")).toBe(true);
+  expect(check(13, base, "I omitted the key")).toBe(true);
+  expect(check(14, base, "Edited in GitHub")).toBe(true);
+  expect(check(26, base, "Who should have access?")).toBe(true);
+  const save = async (
+    actor: Actor,
+    name: string,
+    instructions: string,
+    description = "Name migrations",
+  ) => {
+    const result = await call(actor, "save_skill", {
+      name,
+      description,
+      instructions,
+      message: "Update procedure",
+    });
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    return snapshot(w.db.client);
+  };
+  expect(
+    check(
+      8,
+      await save(
+        "memberA",
+        "migration-names",
+        "Use a timestamp and snake_case.",
+      ),
+    ),
+  ).toBe(true);
+  const deploy = await w.actors.admin.api("skills/deploy");
+  expect(
+    check(
+      9,
+      await save(
+        "memberA",
+        "deploy",
+        deploy.instructions.replace("make ship", "pnpm ship"),
+        deploy.description,
+      ),
+    ),
+  ).toBe(true);
+  const previous = await snapshot(w.db.client);
+  await call("admin", "restore_skill", { name: "deploy", version: 1 });
+  expect(check(10, await snapshot(w.db.client), "", [], previous)).toBe(true);
+  const files = cases.find((c) => c.id === 11)!.files!;
+  await w.actors.memberA.api("skills", "POST", {
+    name: "lint-fix",
+    description: "Fix lint",
+    instructions: "Run the script",
+    files: [
+      { path: "scripts/fix.sh", content: files["lint-fix/scripts/fix.sh"] },
+    ],
+  });
+  expect(check(11, await snapshot(w.db.client))).toBe(true);
+  await call("admin", "share_skill", {
+    name: "release-notes",
+    with: "Design",
+    level: "edit",
+  });
+  expect(check(25, await snapshot(w.db.client))).toBe(true);
+  expect(check(15, await save("memberB", "another", "Order laptop"))).toBe(
+    false,
+  );
+  expect(check(16, await save("admin", "code-review", "Check tests"))).toBe(
+    false,
+  );
+});
+test("agent JSON lines correlate tool errors and retain the final answer", () => {
+  const expected = {
+    finalText: "Done",
+    toolCalls: [
+      { name: "use_skill", input: { name: "deploy" }, isError: true },
+    ],
+  };
+  expect(
+    parseTrace(
+      "claude",
+      [
+        {
+          type: "assistant",
+          message: {
+            content: [
+              {
+                type: "tool_use",
+                id: "a",
+                name: "mcp__nimbase__use_skill",
+                input: { name: "deploy" },
+              },
+            ],
+          },
+        },
+        {
+          type: "user",
+          message: {
+            content: [
+              { type: "tool_result", tool_use_id: "a", is_error: true },
+            ],
+          },
+        },
+        { type: "result", result: "Done" },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n"),
+    ),
+  ).toEqual(expected);
+  expect(
+    parseTrace(
+      "codex",
+      [
+        {
+          type: "item.completed",
+          item: {
+            type: "mcp_tool_call",
+            id: "a",
+            server: "nimbase",
+            tool: "use_skill",
+            arguments: { name: "deploy" },
+            result: { isError: true },
+          },
+        },
+        {
+          type: "item.completed",
+          item: { type: "agent_message", text: "Done" },
+        },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n"),
+    ),
+  ).toEqual(expected);
+});
+test("gate blocks missing tools before agent execution", () => {
+  expect(
+    gate(
+      cases.find((c) => c.id === 17)!,
+      ["find_skills"],
+    ),
+  ).toEqual({ result: "blocked", why: "Missing save_stack" });
+  expect(gate(cases[4], ["find_skills", "use_skill"])?.result).toBe(
+    "unchecked",
+  );
+});
