@@ -10,9 +10,14 @@ export function DialogContent({
   title,
   children,
   size,
+  showClose = true,
   className,
   ...props
-}: ComponentProps<typeof R.Content> & { title: string; size?: "wide" }) {
+}: ComponentProps<typeof R.Content> & {
+  title: string;
+  size?: "wide";
+  showClose?: boolean;
+}) {
   return (
     <R.Portal>
       <R.Overlay className="bg-backdrop fixed inset-0 z-10" />
@@ -37,11 +42,13 @@ export function DialogContent({
       >
         <header className="flex items-center justify-between">
           <R.Title className="text-lead font-medium">{title}</R.Title>
-          <R.Close asChild>
-            <IconButton aria-label="Close">
-              <X />
-            </IconButton>
-          </R.Close>
+          {showClose && (
+            <R.Close asChild>
+              <IconButton aria-label="Close">
+                <X />
+              </IconButton>
+            </R.Close>
+          )}
         </header>
         {children}
       </R.Content>

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { GitHubMark } from "../components/ui/github-mark";
+import { useEffect, useState } from "react";
 import {
   Link,
   useLocation,
@@ -28,6 +29,8 @@ import { Segmented } from "../components/ui/segmented";
 import {
   GitHubPicker,
   leftOutLine,
+  importReasonLabels,
+  importReasonCode,
   SkillChecklistRow,
   useGitHubPicker,
   type Preview,
@@ -52,8 +55,182 @@ const stack = z.object({
   description,
   level,
   canDelete: z.boolean(),
+  origin: z
+    .object({
+      url: z.string(),
+      repo: z.string(),
+      folder: z.string(),
+      sha: z.string(),
+      version: z.string().optional(),
+    })
+    .optional(),
   skills: skillList,
 });
+const updateRow = z.object({
+  name: z.string(),
+  description: z.string(),
+  edited: z.boolean().optional(),
+  reason: z.string().optional(),
+  reasonCode: importReasonCode.optional(),
+});
+const updatePreview = z.object({
+  sha: z.string(),
+  version: z.string().optional(),
+  differs: z.boolean(),
+  added: z.array(updateRow),
+  changed: z.array(updateRow),
+  removed: z.array(updateRow),
+});
+const groups = [
+  ["added", "New", "add"],
+  ["changed", "Changed", "update"],
+  ["removed", "Removed in source", "remove"],
+] as const;
+function UpdateStack({
+  path,
+  close,
+  applied,
+}: {
+  path: string;
+  close: () => void;
+  applied: (result: z.infer<typeof stack> & { skipped: string[] }) => void;
+}) {
+  const [preview, setPreview] = useState<z.infer<typeof updatePreview>>();
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const action = useAction();
+  useEffect(() => {
+    let active = true;
+    request(path + "/preview", updatePreview, "POST")
+      .then((data) => {
+        if (!active) return;
+        setPreview(data);
+        setSelected(
+          groups.flatMap(([group]) =>
+            data[group]
+              .filter(
+                (row) => group !== "removed" && !row.edited && !row.reason,
+              )
+              .map((row) => group + "/" + row.name),
+          ),
+        );
+      })
+      .catch((e: Error) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [path]);
+  return (
+    <Dialog
+      open
+      onOpenChange={() => {
+        if (!action.busy) close();
+      }}
+    >
+      <DialogContent
+        title="Update from GitHub"
+        showClose={false}
+        className="max-h-dvh overflow-y-auto"
+      >
+        {!preview &&
+          !error &&
+          [0, 1, 2].map((i) => (
+            <div key={i} aria-hidden className="bg-sub h-8 rounded" />
+          ))}
+        {preview &&
+          (preview.differs ? (
+            groups.map(
+              ([group, title]) =>
+                preview[group].length > 0 && (
+                  <section key={group}>
+                    <h3 className="text-caption text-ink-faint">{title}</h3>
+                    {preview[group].map((row, i) => {
+                      const key = group + "/" + row.name;
+                      return (
+                        <SkillChecklistRow
+                          key={key + i}
+                          skill={row}
+                          available={!row.reason}
+                          busy={action.busy}
+                          checked={selected.includes(key)}
+                          label={
+                            row.reasonCode
+                              ? importReasonLabels[row.reasonCode]
+                              : (row.reason ??
+                                (row.edited ? "Edited here" : undefined))
+                          }
+                          onToggle={(checked) =>
+                            setSelected((values) =>
+                              checked
+                                ? [...values, key]
+                                : values.filter((v) => v !== key),
+                            )
+                          }
+                        />
+                      );
+                    })}
+                  </section>
+                ),
+            )
+          ) : (
+            <p>
+              Up to date.{" "}
+              <span className="text-ink-faint font-mono">
+                {preview.version ?? preview.sha.slice(0, 7)}
+              </span>
+            </p>
+          ))}
+        {(error || action.error) && (
+          <p role="alert" className="text-danger">
+            {error || action.error}
+          </p>
+        )}
+        <DialogFooter className="justify-end gap-2">
+          <Button variant="bare" disabled={action.busy} onClick={close}>
+            {preview && !preview.differs ? "Close" : "Cancel"}
+          </Button>
+          {preview?.differs && (
+            <Button
+              variant="primary"
+              disabled={!selected.length || action.busy}
+              onClick={() =>
+                action.run(async () => {
+                  applied(
+                    await request(
+                      path,
+                      stack.extend({ skipped: z.array(z.string()) }),
+                      "POST",
+                      {
+                        sha: preview.sha,
+                        ...Object.fromEntries(
+                          groups.map(([group, , field]) => [
+                            field,
+                            preview[group]
+                              .filter(
+                                (row) =>
+                                  !row.reason &&
+                                  selected.includes(group + "/" + row.name),
+                              )
+                              .map((row) => row.name),
+                          ]),
+                        ),
+                      },
+                    ),
+                  );
+                  close();
+                })
+              }
+            >
+              {action.busy ? "Updating…" : "Update (" + selected.length + ")"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 function defaultName({ repo, folder, plugin }: Preview) {
   return (
     (
@@ -403,10 +580,12 @@ function Detail({ name }: { name: string }) {
   const close = () => setDialog("");
   const navigate = useNavigate(),
     action = useAction();
-  const { leftOut, skipped } = (useLocation().state ?? {}) as {
+  const [updateSkipped, setUpdateSkipped] = useState<string[]>();
+  const { leftOut, skipped: importSkipped } = (useLocation().state ?? {}) as {
     leftOut?: string;
     skipped?: string[];
   };
+  const skipped = updateSkipped ?? importSkipped;
   const data = detail.data;
   const editable = (access.data?.level ?? data?.level) === "edit";
   async function saveSkills(skills: string[]) {
@@ -437,6 +616,20 @@ function Detail({ name }: { name: string }) {
             <div className="flex-1">
               <h1 className="text-title font-mono font-semibold">{name}</h1>
               <p>{data.description}</p>
+              {data.origin && (
+                <a
+                  className="text-caption text-ink-faint inline-flex items-center gap-1 font-mono"
+                  href={data.origin.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <GitHubMark />
+                  {[data.origin.repo, data.origin.folder]
+                    .filter(Boolean)
+                    .join("/")}{" "}
+                  {data.origin.version?.replace(/^v?/, "v")}
+                </a>
+              )}
               <p className="text-label text-ink-faint">
                 {data.skills.length}{" "}
                 {data.skills.length === 1 ? "skill" : "skills"}
@@ -456,7 +649,8 @@ function Detail({ name }: { name: string }) {
                 </Button>
               </>
             )}
-            {(access.data?.canDelete ?? data.canDelete) && (
+            {((editable && data.origin) ||
+              (access.data?.canDelete ?? data.canDelete)) && (
               <Menu>
                 <MenuTrigger asChild>
                   <IconButton aria-label="More">
@@ -464,9 +658,16 @@ function Detail({ name }: { name: string }) {
                   </IconButton>
                 </MenuTrigger>
                 <MenuContent>
-                  <MenuItem danger onSelect={() => setDialog("delete")}>
-                    Delete stack
-                  </MenuItem>
+                  {editable && data.origin && (
+                    <MenuItem onSelect={() => setDialog("update")}>
+                      Check for updates
+                    </MenuItem>
+                  )}
+                  {(access.data?.canDelete ?? data.canDelete) && (
+                    <MenuItem danger onSelect={() => setDialog("delete")}>
+                      Delete stack
+                    </MenuItem>
+                  )}
                 </MenuContent>
               </Menu>
             )}
@@ -550,6 +751,17 @@ function Detail({ name }: { name: string }) {
               <p className="p-4">No skills in this stack yet.</p>
             )}
           </Card>
+          {dialog === "update" && (
+            <UpdateStack
+              path={path + "/update-from-origin"}
+              close={close}
+              applied={(result) => {
+                detail.setData(result);
+                setUpdateSkipped(result.skipped);
+                refresh();
+              }}
+            />
+          )}
           {dialog === "add" && (
             <AddSkills
               current={data.skills.map((s) => s.name)}

@@ -18,6 +18,9 @@ Where the product and the infrastructure stand.
 
 - Members can import private, editable skills from public GitHub folders or zip files.
 - Public GitHub imports record the source folder and commit and update only when an editor asks.
+- A plugin link imports only its declared skills. A marketplace link lets you pick one plugin.
+- A stack imported from GitHub remembers its source and version.
+- An editor can check for updates. Updating never deletes a skill or replaces one edited in Nimbase unless asked.
 - Workspace admins connect repositories through a GitHub App installation.
 - Skills from the default branch are shared with the workspace and edited in GitHub.
 - A push imports changed folders as versions and removes folders that disappeared.

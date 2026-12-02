@@ -150,6 +150,7 @@ export const skill = pgTable(
     }),
     originUrl: text("origin_url"),
     originSha: text("origin_sha"),
+    originVersion: integer("origin_version"),
     folder: text(),
     treeSha: text("tree_sha"),
     link: text().unique(),
@@ -444,6 +445,9 @@ export const stack = pgTable(
     workspaceId: workspaceRef(),
     name: text().notNull(),
     description: text().notNull(),
+    originUrl: text("origin_url"),
+    originSha: text("origin_sha"),
+    originVersion: text("origin_version"),
     createdBy: text("created_by").references(() => user.id, {
       onDelete: "set null",
     }),

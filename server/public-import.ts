@@ -324,5 +324,5 @@ export async function publicArchive(url: string, fetcher: typeof fetch) {
       url: link(folder),
     };
   });
-  return { repo, ref, sha, skills, folder, ...shape };
+  return { url: link(folder), repo, ref, sha, skills, folder, ...shape };
 }

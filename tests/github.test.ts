@@ -819,3 +819,157 @@ test("falls back to plain folders for broken manifests and classifies limits", a
     "tooManyFiles",
   ]);
 });
+
+test("reconciles a plugin stack against its imported versions", async () => {
+  const owner = await person("Elm Fen", "elm@reed.example");
+  const ws = await (
+    await owner.request("workspaces", "POST", { name: "Reed" })
+  ).json();
+  const member = await person("Reed Vale", "vale@reed.example");
+  await db.client
+    .insert(membership)
+    .values({ userId: member.userId, workspaceId: ws.id, role: "member" });
+  let sha = "a".repeat(40),
+    names = ["leaf", "reed", "twig"],
+    revision = "1";
+  const server = createApp(
+    db,
+    auth,
+    null,
+    async () =>
+      new Response(
+        gzipTar([
+          ["pax", "52 comment=" + sha + "\n", "g"],
+          [
+            "kit/plugin.json",
+            JSON.stringify({
+              name: "kit",
+              version: revision,
+              skills: "skills",
+            }),
+          ],
+          ...names.map((name): [string, string] => [
+            "kit/skills/" + name + "/SKILL.md",
+            "---\nname: " +
+              name +
+              "\ndescription: Kit\n---\n" +
+              (name === "leaf" ? revision : "Body"),
+          ]),
+        ]),
+      ),
+  );
+  const post = (path: string, body: unknown, cookie = owner.cookie) =>
+    server.request("/api/" + path, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const path = "stacks/kit/update-from-origin";
+  await owner.request("stacks", "POST", {
+    name: "empty",
+    description: "Empty",
+  });
+  expect(
+    (await post("stacks/empty/update-from-origin/preview", {})).status,
+  ).toBe(400);
+  expect(
+    (
+      await post("imports/github", {
+        url: "fen/kit",
+        names,
+        stack: { name: "kit", description: "Kit" },
+      })
+    ).status,
+  ).toBe(200);
+  const origin = {
+    url: "https://github.com/fen/kit/tree/HEAD",
+    repo: "fen/kit",
+    folder: "",
+    sha,
+    version: "1",
+  };
+  expect((await (await owner.request("stacks/kit")).json()).origin).toEqual(
+    origin,
+  );
+  await owner.request("skills/leaf", "PUT", {
+    description: "Local",
+    instructions: "Local",
+  });
+  expect(await (await post(path + "/preview", {})).json()).toMatchObject({
+    differs: false,
+    unchanged: 3,
+  });
+  const share = (level: string) =>
+    owner.request("skills/leaf/access", "PUT", {
+      grants: [{ kind: "user", id: member.userId, level }],
+    });
+  await share("edit");
+  expect(
+    (
+      await post(
+        "imports/github",
+        {
+          url: "fen/kit",
+          names: ["leaf"],
+          stack: { name: "subset", description: "Subset" },
+        },
+        member.cookie,
+      )
+    ).status,
+  ).toBe(200);
+  await share("use");
+  revision = "2";
+  sha = "b".repeat(40);
+  names = ["leaf", "reed", "ash", "elm"];
+  expect(await (await post(path + "/preview", {})).json()).toMatchObject({
+    sha,
+    version: "2",
+    added: [{ name: "ash" }, { name: "elm" }],
+    changed: [{ name: "leaf", edited: true }],
+    removed: [{ name: "twig" }],
+    unchanged: 1,
+  });
+  const subset = "stacks/subset/update-from-origin";
+  expect(
+    await (await post(subset + "/preview", {}, member.cookie)).json(),
+  ).toMatchObject({ changed: [{ name: "leaf", reason: "Cannot edit" }] });
+  expect(
+    await (
+      await post(
+        subset,
+        { sha, add: [], remove: [], update: ["leaf"] },
+        member.cookie,
+      )
+    ).json(),
+  ).toMatchObject({ skipped: ["leaf: Cannot edit"] });
+  expect(await (await owner.request("skills/leaf")).json()).toMatchObject({
+    version: 2,
+  });
+  const selection = { sha, add: ["elm", "ash"], update: [], remove: ["twig"] };
+  sha = "c".repeat(40);
+  expect((await post(path, selection)).status).toBe(409);
+  const partial = await (await post(path, { ...selection, sha })).json();
+  expect(partial.origin).toEqual(origin);
+  expect(partial.skills.map((s: { name: string }) => s.name)).toEqual([
+    "leaf",
+    "reed",
+    "ash",
+    "elm",
+  ]);
+  expect((await owner.request("skills/twig")).status).toBe(200);
+  expect(
+    (
+      await (
+        await post(path, { sha, add: [], update: ["leaf"], remove: [] })
+      ).json()
+    ).origin,
+  ).toMatchObject({ sha, version: "2" });
+  expect(await (await owner.request("skills/leaf")).json()).toMatchObject({
+    version: 3,
+    instructions: "2",
+  });
+  expect(
+    (await (await owner.request("skills/leaf/versions/2")).json()).files[0]
+      .content,
+  ).toContain("Local");
+});

@@ -1021,3 +1021,54 @@ test("chooses a marketplace plugin and prefills its stack", async () => {
     "Too many files",
   );
 });
+
+test("selects available upstream changes and leaves local edits and removals unchecked", async () => {
+  const origin = {
+    url: "https://github.com/fen/kit",
+    repo: "fen/kit",
+    folder: "",
+    sha: "abcdef123",
+  };
+  const row = (name: string) => ({ name, description: "Kit" });
+  const path = "POST stacks/bundle/update-from-origin/preview";
+  const { user, routes } = open("/stacks/bundle", {
+    "stacks/bundle": { ...bundle, origin, canDelete: false },
+    "stacks/bundle/access": { ...permission, canDelete: false },
+    [path]: {
+      sha: origin.sha,
+      differs: true,
+      added: [row("fresh")],
+      changed: [row("updated"), { ...row("draft"), edited: true }],
+      removed: [row("gone")],
+    },
+  });
+  async function check() {
+    await user.click(await button("More"));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Check for updates" }),
+    );
+  }
+  await check();
+  await button("Update (2)");
+  for (const name of ["draft", "gone"])
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: new RegExp(name),
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+  await user.click(screen.getByRole("checkbox", { name: /draft/ }));
+  await button("Update (3)");
+  await user.click(await button("Cancel"));
+  routes[path] = {
+    sha: origin.sha,
+    differs: false,
+    added: [],
+    changed: [],
+    removed: [],
+  };
+  await check();
+  await screen.findByText("Up to date.");
+  await button("Close");
+});

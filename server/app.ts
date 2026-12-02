@@ -1,5 +1,5 @@
 import { deleteAccount, workspaceFiles, discardUnused } from "./settings.js";
-import { publicArchive } from "./public-import.js";
+import { githubLink, publicArchive } from "./public-import.js";
 import { recordFeedback, feedbackMessage } from "./feedback.js";
 import { rateLimit } from "./db/schema.js";
 import { github, installState, validState, matches } from "./github.js";
@@ -50,6 +50,7 @@ import {
   readSkill,
   detail as skillDetail,
   saveSkill,
+  sameFiles,
   SkillError,
   type Access,
 } from "./skills.js";
@@ -1145,30 +1146,40 @@ export function createApp(
       c.set("access", { workspaceId: row.id, userId });
       await next();
     });
-  app.use("/api/imports/github*", async (c, next) => {
-    const now = Date.now(),
-      key = "github-import:" + c.get("userId");
-    const expired = sql`${rateLimit.lastRequest} <= ${now - 60000}`;
-    const [row] = await db
-      .insert(rateLimit)
-      .values({ key, count: 1, lastRequest: now })
-      .onConflictDoUpdate({
-        target: rateLimit.key,
-        set: {
-          count: sql`case when ${expired} then 1 else ${rateLimit.count}+1 end`,
-          lastRequest: sql`case when ${expired} then ${now} else ${rateLimit.lastRequest} end`,
-        },
-      })
-      .returning();
-    if (row.count > 10)
-      return c.json({ message: "Try again in a minute." }, 429);
-    await next();
-  });
+  for (const route of [
+    "/api/imports/github*",
+    "/api/stacks/:name/update-from-origin*",
+  ])
+    app.use(route, async (c, next) => {
+      const now = Date.now(),
+        key = "github-import:" + c.get("userId");
+      const expired = sql`${rateLimit.lastRequest} <= ${now - 60000}`;
+      const [row] = await db
+        .insert(rateLimit)
+        .values({ key, count: 1, lastRequest: now })
+        .onConflictDoUpdate({
+          target: rateLimit.key,
+          set: {
+            count: sql`case when ${expired} then 1 else ${rateLimit.count}+1 end`,
+            lastRequest: sql`case when ${expired} then ${now} else ${rateLimit.lastRequest} end`,
+          },
+        })
+        .returning();
+      if (row.count > 10)
+        return c.json({ message: "Try again in a minute." }, 429);
+      await next();
+    });
   const stackInput = api.createSkill.pick({ name: true, description: true });
   async function createStack(
     tx: Db,
     a: Access,
-    input: z.infer<typeof stackInput>,
+    input: z.infer<typeof stackInput> &
+      Partial<
+        Pick<
+          typeof stack.$inferInsert,
+          "originUrl" | "originSha" | "originVersion"
+        >
+      >,
   ) {
     await access(tx, a, stack);
     const [row] = await tx
@@ -1212,7 +1223,12 @@ export function createApp(
         const policy = await access(tx, a);
         const created =
           !preview && input.stack
-            ? await createStack(tx, a, input.stack)
+            ? await createStack(tx, a, {
+                ...input.stack,
+                originUrl: archive.url,
+                originSha: archive.sha,
+                originVersion: archive.plugin?.version,
+              })
             : undefined;
         const existing = await tx
           .select({
@@ -1267,14 +1283,18 @@ export function createApp(
             skipped.push(name + ": " + reason);
             continue;
           }
-          await saveSkill(tx, a, name, {
+          const saved = await saveSkill(tx, a, name, {
             kind: "files",
             files: item.files,
             message: "Import from " + archive.repo,
           });
           const [added] = await tx
             .update(skill)
-            .set({ originUrl: item.url, originSha: archive.sha })
+            .set({
+              originUrl: item.url,
+              originSha: archive.sha,
+              originVersion: saved.version,
+            })
             .where(
               and(eq(skill.workspaceId, a.workspaceId), eq(skill.name, name)),
             )
@@ -1333,7 +1353,7 @@ export function createApp(
       if (current?.originUrl !== live.origin?.url)
         throw new SkillError(409, "The source changed.");
       let unchanged = false;
-      await saveSkill(
+      const saved = await saveSkill(
         tx,
         a,
         name,
@@ -1350,7 +1370,7 @@ export function createApp(
       );
       await tx
         .update(skill)
-        .set({ originSha: archive.sha })
+        .set({ originSha: archive.sha, originVersion: saved.version })
         .where(eq(skill.id, current.id));
       return c.json({
         message: unchanged ? "Already up to date." : "Updated from GitHub.",
@@ -1623,6 +1643,294 @@ export function createApp(
       201,
     );
   });
+  for (const preview of [true, false])
+    app.post(
+      "/api/stacks/:name/update-from-origin" + (preview ? "/preview" : ""),
+      async (c) => {
+        const a = c.get("access"),
+          name = c.req.param("name")!;
+        const input = preview
+          ? undefined
+          : await body(
+              c,
+              z.object({
+                sha: z.string(),
+                add: z.array(z.string()),
+                update: z.array(z.string()),
+                remove: z.array(z.string()),
+              }),
+            );
+        const permission = await skillPermission(db, a, name, stack);
+        requireEdit(permission.level);
+        const [source] = await db
+          .select()
+          .from(stack)
+          .where(eq(stack.id, permission.id));
+        if (!source?.originUrl)
+          throw new SkillError(400, "This stack has no import source.");
+        const archive = await publicArchive(source.originUrl, fetcher);
+        if (input && input.sha !== archive.sha)
+          throw new SkillError(
+            409,
+            "The source changed. Check for updates again.",
+          );
+        if (archive.plugins)
+          throw new SkillError(400, "Choose a plugin link to import.");
+        return db.transaction(async (tx) => {
+          await lockWorkspace(tx, a.workspaceId);
+          const p = await skillPermission(tx, a, name, stack);
+          requireEdit(p.level);
+          if (p.id !== source.id)
+            throw new SkillError(409, "The stack changed.");
+          const policy = await access(tx, a);
+          const members = await tx
+            .select({
+              id: skill.id,
+              name: skill.name,
+              description: skill.description,
+              url: skill.originUrl,
+              baseline: skill.originVersion,
+              visible: sql<boolean>`${policy.scope}`,
+              position: stackSkill.position,
+            })
+            .from(stackSkill)
+            .innerJoin(skill, eq(skill.id, stackSkill.skillId))
+            .where(eq(stackSkill.stackId, p.id))
+            .orderBy(stackSkill.position);
+          let position = (members.at(-1)?.position ?? -1) + 1,
+            unchanged = 0,
+            remaining = false;
+          const existing = await tx
+            .select({
+              id: skill.id,
+              name: skill.name,
+              url: skill.originUrl,
+              baseline: skill.originVersion,
+              level: policy.fields.access,
+            })
+            .from(skill)
+            .where(
+              and(
+                eq(skill.workspaceId, a.workspaceId),
+                inArray(
+                  skill.name,
+                  archive.skills.map((s) => s.name),
+                ),
+              ),
+            );
+          type Row = {
+            name: string;
+            description: string;
+            reason?: string;
+            reasonCode?: string;
+            edited?: boolean;
+          };
+          const added: Row[] = [],
+            changed: Row[] = [],
+            removed: Row[] = [],
+            skipped: string[] = [];
+          const requests = {
+            add: new Set(input?.add),
+            update: new Set(input?.update),
+            remove: new Set(input?.remove),
+          };
+          function select(group: keyof typeof requests, row: Row) {
+            const selected = requests[group].delete(row.name);
+            if (selected && row.reason)
+              skipped.push(row.name + ": " + row.reason);
+            if (!selected && !row.reason) remaining = true;
+            return selected && !row.reason;
+          }
+          async function matchesSource(
+            files: (typeof archive.skills)[number]["files"],
+            live: Awaited<ReturnType<typeof skillDetail>>,
+            stored: { id: string; baseline: number | null },
+          ) {
+            if (sameFiles(files, live.files)) return true;
+            if (stored.baseline === null || stored.baseline === live.version)
+              return false;
+            const baseline = await historyVersion(
+              tx,
+              stored.id,
+              stored.baseline,
+            );
+            return sameFiles(files, baseline.files);
+          }
+          const taken = new Set(existing.map((s) => s.name));
+          for (const item of archive.skills) {
+            const member = members.find((s) => s.url === item.url);
+            const row: Row = {
+              name: member?.name ?? item.name,
+              description: item.description,
+              reason: item.reason,
+              reasonCode: item.reasonCode,
+            };
+            let base: number | undefined;
+            if (member) {
+              if (!member.visible) continue;
+              const live = await skillDetail(tx, policy, member.name);
+              row.edited =
+                member.baseline === null || live.version > member.baseline;
+              if (
+                !item.reason &&
+                (await matchesSource(item.files, live, member))
+              ) {
+                unchanged++;
+                continue;
+              }
+              if (live.access !== "edit") row.reason = "Cannot edit";
+              else if (item.name !== member.name)
+                row.reason = "Source name changed";
+              changed.push(row);
+              if (!select("update", row)) continue;
+              base = live.version;
+            } else {
+              const reuse = existing.find(
+                (s) =>
+                  s.name === item.name &&
+                  s.url === item.url &&
+                  s.level === "edit",
+              );
+              if (!reuse && !row.reason && taken.has(item.name)) {
+                row.reason = "A skill with this name already exists";
+                row.reasonCode = "nameTaken";
+              }
+              if (!row.reason) taken.add(item.name);
+              added.push(row);
+              if (!select("add", row)) continue;
+              if (reuse) {
+                if (
+                  !(await matchesSource(
+                    item.files,
+                    await skillDetail(tx, policy, reuse.name),
+                    reuse,
+                  ))
+                )
+                  remaining = true;
+                await tx.insert(stackSkill).values({
+                  stackId: p.id,
+                  skillId: reuse.id,
+                  position: position++,
+                });
+                continue;
+              }
+            }
+            const saved = await saveSkill(tx, a, row.name, {
+              kind: "files",
+              files: item.files,
+              base,
+              createOnly: !member,
+              message: (member ? "Update" : "Import") + " from " + archive.repo,
+            });
+            const [stored] = await tx
+              .update(skill)
+              .set({
+                originUrl: item.url,
+                originSha: archive.sha,
+                originVersion: saved.version,
+              })
+              .where(
+                and(
+                  eq(skill.workspaceId, a.workspaceId),
+                  eq(skill.name, row.name),
+                ),
+              )
+              .returning({ id: skill.id });
+            if (!member)
+              await tx.insert(stackSkill).values({
+                stackId: p.id,
+                skillId: stored.id,
+                position: position++,
+              });
+            skipped.push(...item.skipped);
+          }
+          const urls = new Set(archive.skills.map((s) => s.url));
+          for (const member of members) {
+            if (
+              !member.visible ||
+              !member.url ||
+              !(
+                member.url === archive.url ||
+                member.url.startsWith(archive.url + "/")
+              ) ||
+              urls.has(member.url)
+            )
+              continue;
+            const row = { name: member.name, description: member.description };
+            removed.push(row);
+            if (select("remove", row))
+              await tx
+                .delete(stackSkill)
+                .where(
+                  and(
+                    eq(stackSkill.stackId, p.id),
+                    eq(stackSkill.skillId, member.id),
+                  ),
+                );
+          }
+          const version = archive.plugin?.version;
+          if (preview)
+            return c.json({
+              sha: archive.sha,
+              version,
+              differs: !!(added.length + changed.length + removed.length),
+              added,
+              changed,
+              removed,
+              unchanged,
+            });
+          for (const names of Object.values(requests))
+            for (const missing of names)
+              skipped.push(missing + ": No longer available.");
+          if (!remaining)
+            await tx
+              .update(stack)
+              .set({ originSha: archive.sha, originVersion: version ?? null })
+              .where(eq(stack.id, p.id));
+          return c.json({ ...(await stackDetail(tx, a, p)), skipped });
+        });
+      },
+    );
+  async function stackDetail(
+    tx: Db,
+    a: Access,
+    p: Awaited<ReturnType<typeof skillPermission>>,
+  ) {
+    const [row] = await tx.select().from(stack).where(eq(stack.id, p.id));
+    const names = await tx
+      .select({ name: skill.name })
+      .from(stackSkill)
+      .innerJoin(skill, eq(stackSkill.skillId, skill.id))
+      .where(eq(stackSkill.stackId, p.id))
+      .orderBy(stackSkill.position);
+    const summaries = new Map(
+      (
+        await skillSummaries(
+          tx,
+          a,
+          false,
+          false,
+          names.map((s) => s.name),
+        )
+      ).map((s) => [s.name, s]),
+    );
+    return {
+      name: row.name,
+      description: row.description,
+      origin: row.originUrl
+        ? {
+            url: row.originUrl,
+            repo: githubLink(row.originUrl).repo,
+            folder: githubLink(row.originUrl).folder,
+            sha: row.originSha,
+            version: row.originVersion ?? undefined,
+          }
+        : undefined,
+      level: p.level,
+      canDelete: p.canDelete,
+      skills: names.flatMap((s) => summaries.get(s.name) ?? []),
+    };
+  }
   app.on(["GET", "PUT", "DELETE"], "/api/stacks/:name", async (c) => {
     const a = c.get("access");
     const result = await db.transaction(async (tx) => {
@@ -1662,33 +1970,7 @@ export function createApp(
           if (rows.length) await tx.insert(stackSkill).values(rows);
         }
       }
-      const [row] = await tx
-        .select({ name: stack.name, description: stack.description })
-        .from(stack)
-        .where(where);
-      const names = await tx
-        .select({ name: skill.name })
-        .from(stackSkill)
-        .innerJoin(skill, eq(stackSkill.skillId, skill.id))
-        .where(eq(stackSkill.stackId, p.id))
-        .orderBy(stackSkill.position);
-      const summaries = new Map(
-        (
-          await skillSummaries(
-            tx,
-            a,
-            false,
-            false,
-            names.map((s) => s.name),
-          )
-        ).map((s) => [s.name, s]),
-      );
-      return {
-        ...row,
-        level: p.level,
-        canDelete: p.canDelete,
-        skills: names.flatMap((s) => summaries.get(s.name) ?? []),
-      };
+      return stackDetail(tx, a, p);
     });
     return result ? c.json(result) : c.body(null, 204);
   });

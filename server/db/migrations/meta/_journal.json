@@ -57,6 +57,13 @@
       "when": 1796172830178,
       "tag": "0007_worthless_secret_warriors",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796189122717,
+      "tag": "0008_stack_origin",
+      "breakpoints": true
     }
   ]
 }

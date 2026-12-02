@@ -337,6 +337,14 @@ type Save =
       base?: number;
       createOnly?: boolean;
     };
+export function sameFiles(files: File[], previous: File[]) {
+  return (
+    files.length === previous.length &&
+    files.every((f) =>
+      previous.some((old) => old.path === f.path && old.content === f.content),
+    )
+  );
+}
 export async function saveSkill(
   db: Db,
   a: Access,
@@ -454,15 +462,7 @@ export async function saveSkill(
       if (!message || /[\r\n\u2028\u2029\0]/u.test(message))
         throw new SkillError(400, "Use a one-line version message.");
       const fields = validate(name, files);
-      if (
-        change.kind !== "agent" &&
-        files.length === live.files.length &&
-        files.every((f) =>
-          live.files.some(
-            (old) => old.path === f.path && old.content === f.content,
-          ),
-        )
-      ) {
+      if (change.kind !== "agent" && sameFiles(files, live.files)) {
         onUnchanged?.();
         return live;
       }

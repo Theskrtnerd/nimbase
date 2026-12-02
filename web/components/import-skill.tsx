@@ -66,6 +66,12 @@ export async function uploadSkill(file: File) {
     (skipped.length ? " Skipped (not text): " + skipped.join(", ") : "")
   );
 }
+export const importReasonCode = z.enum([
+  "tooManyFiles",
+  "tooLarge",
+  "invalid",
+  "nameTaken",
+]);
 const preview = z.object({
   repo: z.string(),
   ref: z.string(),
@@ -97,9 +103,7 @@ const preview = z.object({
         name: z.string(),
         description: z.string(),
         reason: z.string().optional(),
-        reasonCode: z
-          .enum(["tooManyFiles", "tooLarge", "invalid", "nameTaken"])
-          .optional(),
+        reasonCode: importReasonCode.optional(),
         reusable: z.boolean().optional(),
       }),
     )
@@ -122,7 +126,7 @@ export function leftOutLine(counts: Preview["leftOut"]) {
   );
   return items.length ? "Not imported: " + items.join(", ") : "";
 }
-const labels = {
+export const importReasonLabels = {
   tooManyFiles: "Too many files",
   tooLarge: "Too large",
   invalid: "Invalid SKILL.md",
@@ -309,7 +313,7 @@ export function GitHubPicker({
                       s.reason &&
                       (found && s.reusable
                         ? "Already here"
-                        : labels[s.reasonCode ?? "invalid"])
+                        : importReasonLabels[s.reasonCode ?? "invalid"])
                     }
                   />
                 ))}
