@@ -1,3 +1,4 @@
+import { skillUse } from "../db/schema.js";
 import { uploadToken } from "../uploads.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -156,7 +157,24 @@ export async function handleMcp(
     ({ name, file }) =>
       run(async (a) => {
         const skill = await readSkill(db, a, name, true);
-        if (file === undefined) {
+        const found =
+          file === undefined
+            ? undefined
+            : skill.files.find((f) => f.path === file);
+        if (file !== undefined && !found)
+          throw new SkillError(404, "File not found.");
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          db
+            .insert(skillUse)
+            .values({ skillId: skill.skillId, userId: a.userId, agent })
+            .execute(),
+          new Promise<void>((resolve) => {
+            timeout = setTimeout(resolve, 1000);
+          }),
+        ]).catch(() => undefined);
+        clearTimeout(timeout);
+        if (!found) {
           const others = skill.files
             .map((f) => f.path)
             .filter((p) => p !== "SKILL.md");
@@ -166,8 +184,6 @@ export async function handleMcp(
                 others.map((p) => "- " + p).join("\n")
             : skill.instructions;
         }
-        const found = skill.files.find((f) => f.path === file);
-        if (!found) throw new SkillError(404, "File not found.");
         return found.content;
       }),
   );

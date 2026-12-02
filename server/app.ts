@@ -51,6 +51,7 @@ import {
   type Db,
   listSkills,
   skillSummaries,
+  usageReport,
   stackStatus,
   readSkill,
   detail as skillDetail,
@@ -1374,7 +1375,12 @@ export function createApp(
     });
     return c.json(result, 201);
   });
-  for (const path of ["/api/skills/*", "/api/stacks/*", "/api/imports/*"])
+  for (const path of [
+    "/api/usage",
+    "/api/skills/*",
+    "/api/stacks/*",
+    "/api/imports/*",
+  ])
     app.use(path, async (c, next) => {
       const userId = c.get("userId");
       const row = await currentWorkspace(userId);
@@ -1715,13 +1721,27 @@ export function createApp(
       201,
     );
   });
+  function days(value?: string) {
+    return Number(z.enum(["7", "30", "90"]).parse(value ?? "30"));
+  }
+  app.get("/api/usage", async (c) =>
+    c.json(
+      await db.transaction(
+        (tx) => usageReport(tx, c.get("access"), days(c.req.query("window"))),
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+      ),
+    ),
+  );
   app.get("/api/skills/:name", async (c) =>
     c.json(
-      await readSkill(
-        db,
-        c.get("access"),
-        c.req.param("name"),
-        !!c.get("connector"),
+      api.skillDetail.parse(
+        await readSkill(
+          db,
+          c.get("access"),
+          c.req.param("name"),
+          !!c.get("connector"),
+          days(c.req.query("window")),
+        ),
       ),
     ),
   );

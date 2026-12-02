@@ -5,6 +5,7 @@ import { parse, stringify } from "yaml";
 import { z } from "zod";
 import * as api from "../shared/skills.js";
 import {
+  skillUse,
   githubRepo,
   membership,
   workspace,
@@ -94,6 +95,7 @@ function permissionPolicy(
   const enabled = stackStatus(a).on;
   const reachesAgents = sql<boolean>`((${owner} and not exists(select 1 from ${stackSkill} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${stack.repoId} is not null)) or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant, a.userId)}) or exists(select 1 ${stacks} and ${enabled}))`;
   return {
+    admin,
     reachesAgents,
     offStack: sql<
       string | null
@@ -269,10 +271,21 @@ const columns = {
   authorAgent: version.authorAgent,
   id: version.id,
 };
-function latest(db: Db, p: Policy) {
+function latest(db: Db, p: Policy, start?: string) {
   return db
     .selectDistinctOn([skill.name], {
       ...columns,
+      skillId: skill.id,
+      ...(start
+        ? {
+            uses: sql<number>`(select count(*)::int from ${skillUse} where ${skillUse.skillId}=${skill.id} and ${skillUse.createdAt} >= ${start})`,
+            lastUsed: sql<
+              string | null
+            >`(select max(${skillUse.createdAt}) from ${skillUse} where ${skillUse.skillId}=${skill.id})`.mapWith(
+              (value: string | Date) => new Date(value).toISOString(),
+            ),
+          }
+        : {}),
       ...p.fields,
       reachesAgents: p.reachesAgents,
       offStack: p.offStack,
@@ -282,8 +295,8 @@ function latest(db: Db, p: Policy) {
     .innerJoin(version, eq(skill.id, version.skillId))
     .leftJoin(user, eq(user.id, version.authorUserId));
 }
-export async function detail(db: Db, p: Policy, name: string) {
-  const [row] = await latest(db, p)
+export async function detail(db: Db, p: Policy, name: string, start?: string) {
+  const [row] = await latest(db, p, start)
     .where(and(p.scope, eq(skill.name, name)))
     .orderBy(skill.name, desc(version.number));
   if (!row) throw new SkillError(404, "Skill not found.");
@@ -321,10 +334,13 @@ export async function readSkill(
   a: Access,
   name: string,
   agent = false,
+  days?: number,
 ) {
   return db.transaction(
     async (tx) => {
-      const result = await detail(tx, await access(tx, a), name);
+      const policy = await access(tx, a);
+      const start = days ? windowStart(days) : undefined;
+      const result = await detail(tx, policy, name, start);
       if (agent && !result.reachesAgents)
         throw new SkillError(
           result.offStack ? 403 : 404,
@@ -332,7 +348,26 @@ export async function readSkill(
             ? "Turn on " + result.offStack + " to use this skill."
             : "Skill not found.",
         );
-      return result;
+      if (!start) return result;
+      const groups = await breakdown(
+        tx,
+        a,
+        policy.admin,
+        and(
+          eq(skillUse.skillId, result.skillId),
+          sql`${skillUse.createdAt} >= ${start}`,
+        )!,
+      );
+      const { uses, lastUsed, ...fields } = result;
+      const people = groups.byPerson;
+      if (people && people.length > 3) {
+        const others = people.splice(3);
+        people.push({
+          name: others.length + (others.length === 1 ? " other" : " others"),
+          uses: others.reduce((sum, row) => sum + row.uses, 0),
+        });
+      }
+      return { ...fields, usage: { total: uses, lastUsed, ...groups } };
     },
     {
       isolationLevel: "repeatable read",
@@ -362,9 +397,10 @@ export async function skillSummaries(
   shared: boolean,
   names?: string[],
   agent = false,
+  start = windowStart(30),
 ) {
   const p = await access(db, a);
-  const rows = await latest(db, p)
+  const rows = await latest(db, p, start)
     .where(
       and(
         p.scope,
@@ -750,4 +786,93 @@ export async function shareSkill(
         set: { level },
       });
   });
+}
+function windowStart(days: number) {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  today.setUTCDate(today.getUTCDate() - days + 1);
+  return today.toISOString();
+}
+const count = sql<number>`count(*)::int`;
+async function breakdown(
+  db: Db,
+  a: Access,
+  admin: boolean,
+  scope: ReturnType<typeof sql>,
+) {
+  const byAgent = await db
+    .select({ name: skillUse.agent, uses: count })
+    .from(skillUse)
+    .innerJoin(skill, eq(skill.id, skillUse.skillId))
+    .where(scope)
+    .groupBy(skillUse.agent)
+    .orderBy(desc(count), skillUse.agent);
+  const byPerson = admin
+    ? await db
+        .select({
+          name: sql<string>`coalesce(${user.name},'Former member')`,
+          uses: count,
+        })
+        .from(skillUse)
+        .innerJoin(skill, eq(skill.id, skillUse.skillId))
+        .leftJoin(
+          membership,
+          and(
+            eq(membership.workspaceId, a.workspaceId),
+            eq(membership.userId, skillUse.userId),
+          ),
+        )
+        .leftJoin(user, eq(user.id, membership.userId))
+        .where(scope)
+        .groupBy(skillUse.userId, user.name)
+        .orderBy(desc(count), user.name, skillUse.userId)
+    : undefined;
+  return byPerson ? { byAgent, byPerson } : { byAgent };
+}
+export async function usageReport(db: Db, a: Access, days: number) {
+  const p = await access(db, a),
+    start = windowStart(days);
+  const rows = await skillSummaries(
+    db,
+    a,
+    false,
+    false,
+    undefined,
+    false,
+    start,
+  );
+  const topSkills = rows
+    .filter((row) => row.uses)
+    .sort((a, b) => (b.uses ?? 0) - (a.uses ?? 0));
+  const scope = and(p.scope, sql`${skillUse.createdAt} >= ${start}`)!;
+  const groups = await breakdown(db, a, p.admin, scope);
+  const day = sql<string>`to_char(${skillUse.createdAt} at time zone 'UTC','YYYY-MM-DD')`;
+  const buckets = await db
+    .select({ day, uses: count })
+    .from(skillUse)
+    .innerJoin(skill, eq(skill.id, skillUse.skillId))
+    .where(scope)
+    .groupBy(day);
+  return {
+    total: topSkills.reduce((n, r) => n + r.uses!, 0),
+    lastUsed: rows.reduce<string | null>(
+      (latest, r) =>
+        r.lastUsed && (!latest || Date.parse(r.lastUsed) > Date.parse(latest))
+          ? r.lastUsed
+          : latest,
+      null,
+    ),
+    skillsUsed: topSkills.length,
+    visibleSkills: rows.length,
+    topSkills,
+    unused: rows.filter((r) => !r.uses),
+    ...groups,
+    ...(groups.byPerson ? { people: groups.byPerson.length } : {}),
+    days: Array.from({ length: days }, (_, i) => {
+      const day = new Date(Date.parse(start) + i * 86400000)
+        .toISOString()
+        .slice(0, 10);
+      return { day, uses: buckets.find((b) => b.day === day)?.uses ?? 0 };
+    }),
+  };
 }

@@ -711,3 +711,73 @@ test("domain and public link controls save independently", async () => {
     expect.objectContaining({ body: JSON.stringify({ publicLinks: false }) }),
   );
 });
+test.each(["admin", "member", "empty"])(
+  "renders workspace usage for %s",
+  async (role) => {
+    const { Usage } = await import("../../web/pages/usage");
+    const data = {
+      byAgent: [{ name: "Finch", uses: 1 }],
+      ...(role === "admin"
+        ? {
+            people: 5,
+            byPerson: ["Fern", "Moss", "Elm", "Reed", "Vale"].map((name) => ({
+              name,
+              uses: 1,
+            })),
+          }
+        : {}),
+      total: 1,
+      lastUsed: role === "empty" ? null : new Date().toISOString(),
+      skillsUsed: 1,
+      visibleSkills: 2,
+      topSkills: [detail],
+      unused: [],
+      days: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(data)),
+    );
+    render(
+      <MemoryRouter>
+        <Usage />
+      </MemoryRouter>,
+    );
+    if (role === "empty") {
+      expect(await screen.findByText("No uses yet")).toBeTruthy();
+      return;
+    }
+    expect(await screen.findByText("Finch")).toBeTruthy();
+    expect(Boolean(screen.queryByText("People"))).toBe(role === "admin");
+    expect(Boolean(screen.queryByText("Fern"))).toBe(role === "admin");
+    if (role === "admin") {
+      expect(screen.queryByText("Vale")).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "All 5 people" }),
+      );
+      expect(screen.getByText("Vale")).toBeTruthy();
+    }
+    cleanup();
+    const fixture = serve({ ...session, workspace: { ...workspace, role } });
+    const fallback = fixture.getMockImplementation()!;
+    fixture.mockImplementation((path, options) =>
+      path === "/api/skills/draft"
+        ? Promise.resolve(Response.json({ ...detail, usage: data }))
+        : fallback(path, options),
+    );
+    await open("/skills/draft");
+    expect(await screen.findByText("Last 30 days")).toBeTruthy();
+    expect(Boolean(screen.queryByText("By person"))).toBe(role === "admin");
+  },
+);
+test("sorts the skills table by uses", async () => {
+  serve(session, [
+    { ...detail, name: "elm", uses: 1 },
+    { ...detail, name: "ash", uses: 3 },
+  ]);
+  const user = await open();
+  await user.click(await screen.findByRole("button", { name: "30d uses" }));
+  expect(within(screen.getAllByRole("row")[1]).getByText("ash")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /30d uses/ }));
+  expect(within(screen.getAllByRole("row")[1]).getByText("elm")).toBeTruthy();
+});

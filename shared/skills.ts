@@ -33,6 +33,8 @@ export const repoSyncReport = z.object({
   warnings: z.array(z.string()),
 });
 export const summary = z.object({
+  uses: z.number().optional(),
+  lastUsed: z.string().nullable().optional(),
   offStack: z.string().nullable().optional(),
   reachesAgents: z.boolean().optional(),
   source: z
@@ -61,7 +63,23 @@ export const summary = z.object({
   authorAgent: z.string().nullable(),
 });
 export const skillList = z.array(summary);
+const breakdown = z.array(z.object({ name: z.string(), uses: z.number() }));
+export const usage = z.object({
+  total: z.number(),
+  lastUsed: z.string().nullable(),
+  byAgent: breakdown,
+  byPerson: breakdown.optional(),
+});
+export const workspaceUsage = usage.extend({
+  skillsUsed: z.number(),
+  visibleSkills: z.number(),
+  people: z.number().optional(),
+  days: z.array(z.object({ day: z.string(), uses: z.number() })),
+  topSkills: skillList,
+  unused: skillList,
+});
 export const skillDetail = summary.extend({
+  usage: usage.optional(),
   origin: z
     .object({ url: z.url(), repo: z.string(), sha: z.string() })
     .optional(),

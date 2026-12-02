@@ -1,3 +1,4 @@
+import { UsageCells, UsesHeader, sortedUses } from "./usage";
 import { GitHubMark } from "../components/ui/github-mark";
 import { Account } from "../session";
 import { ago } from "../lib/api";
@@ -682,6 +683,7 @@ export function StackPage() {
   return <Detail key={name} name={name!} />;
 }
 function Detail({ name }: { name: string }) {
+  const [direction, sort] = useState(0);
   const path = "stacks/" + encodeURIComponent(name),
     detail = useResource(path, stack),
     access = useResource(path + "/access", skillAccess);
@@ -698,6 +700,7 @@ function Detail({ name }: { name: string }) {
   const skipped = updateSkipped ?? importSkipped;
   const data = detail.data;
   const admin = useContext(Account)?.session.workspace?.role === "admin";
+  const uses = data?.skills.reduce((sum, row) => sum + (row.uses ?? 0), 0) ?? 0;
   const loaded = !!data;
   useEffect(() => {
     if (loaded) refresh?.();
@@ -740,6 +743,16 @@ function Detail({ name }: { name: string }) {
                 />
               </div>
               <p>{data.description}</p>
+              <p className="text-label text-ink-faint">
+                {data.skills.length}{" "}
+                {data.skills.length === 1 ? "skill" : "skills"} · {uses}{" "}
+                {uses === 1 ? "use" : "uses"} in 30 days
+                {!data.on &&
+                  " · Off for my agents" +
+                    (data.sharedBy
+                      ? " · " + data.sharedBy + " shared this with you"
+                      : "")}
+              </p>
               {data.origin && (
                 <a
                   className="text-caption text-ink-faint inline-flex items-center gap-1 font-mono"
@@ -764,17 +777,6 @@ function Detail({ name }: { name: string }) {
                       " not synced"
                     : ""}
                 </a>
-              )}
-              {(!data.connection || !data.on) && (
-                <p className="text-label text-ink-faint">
-                  {data.skills.length}{" "}
-                  {data.skills.length === 1 ? "skill" : "skills"}
-                  {!data.on &&
-                    " · Off for my agents" +
-                      (data.sharedBy
-                        ? " · " + data.sharedBy + " shared this with you"
-                        : "")}
-                </p>
               )}
             </div>
             {editable && (
@@ -849,17 +851,21 @@ function Detail({ name }: { name: string }) {
             }
           >
             <div>
-              <Card>
+              <Card className="overflow-x-auto">
                 {data.skills.length ? (
                   <Table
                     className={
-                      data.on ? "table-fixed" : "table-fixed opacity-60"
+                      data.on
+                        ? "min-w-150 table-fixed"
+                        : "min-w-150 table-fixed opacity-60"
                     }
                   >
                     <colgroup>
                       <col className="w-56 max-lg:w-44" />
                       <col />
                       <col className="w-20" />
+                      <col className="w-24" />
+                      <col className="w-24" />
                       {editable && !data.connection && <col className="w-14" />}
                     </colgroup>
                     <thead>
@@ -867,13 +873,15 @@ function Detail({ name }: { name: string }) {
                         {["Name", "Description", "Version"].map((label) => (
                           <TableHead key={label}>{label}</TableHead>
                         ))}
+                        <UsesHeader direction={direction} change={sort} />
+                        <TableHead>Last used</TableHead>
                         {editable && !data.connection && (
                           <TableHead aria-label="Skill actions" />
                         )}
                       </TableHeaderRow>
                     </thead>
                     <tbody>
-                      {data.skills.map((s) => (
+                      {sortedUses(data.skills, direction).map((s) => (
                         <TableRow
                           className="hover:bg-sub cursor-pointer"
                           key={s.name}
@@ -894,6 +902,7 @@ function Detail({ name }: { name: string }) {
                             {s.description}
                           </TableCell>
                           <TableCell>v{s.version}</TableCell>
+                          <UsageCells row={s} />
                           {editable && !data.connection && (
                             <TableCell onClick={(e) => e.stopPropagation()}>
                               <Menu>

@@ -508,3 +508,16 @@ export const stackSkill = pgTable(
     unique().on(t.stackId, t.position),
   ],
 );
+export const skillUse = pgTable(
+  "skill_use",
+  {
+    id: id(),
+    skillId: text("skill_id")
+      .notNull()
+      .references(() => skill.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    agent: text().notNull(),
+    createdAt: created(),
+  },
+  (t) => [index().on(t.skillId, t.createdAt)],
+);

@@ -1,3 +1,4 @@
+import { SkillUsage } from "./usage";
 import { Tag } from "../components/ui/tag";
 import { GitHubMark } from "../components/ui/github-mark";
 import { History } from "./history";
@@ -134,7 +135,7 @@ function Detail({ name }: { name: string }) {
                     !data.source &&
                     (access.data?.level ?? data.access) === "edit"
                   }
-                  restored={setData}
+                  restored={(saved) => setData({ ...saved, usage: data.usage })}
                 />
               </TabsPanel>
               <TabsPanel value="Files" className="py-5">
@@ -224,6 +225,7 @@ function Detail({ name }: { name: string }) {
                         }
                       />
                     )}
+                    {data.usage && <SkillUsage data={data.usage} />}
                   </aside>
                 </div>
               </TabsPanel>
@@ -276,7 +278,7 @@ function Detail({ name }: { name: string }) {
               skill={data}
               close={() => setEditing(false)}
               saved={(s) => {
-                setData(s);
+                setData({ ...s, usage: data.usage });
                 setEditing(false);
               }}
             />

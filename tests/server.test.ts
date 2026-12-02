@@ -24,6 +24,7 @@ import {
   oauthAccessToken,
   oauthRefreshToken,
   blob,
+  skillUse,
   skillVersion,
   githubRepo,
   githubInstallation,
@@ -127,7 +128,10 @@ test("creates a workspace and saves isolated, numbered skill versions", async ()
   });
   expect(await db.client.select().from(blob)).toHaveLength(2);
   expect((await callum.request("skills", "POST", input)).status).toBe(409);
-  expect(await (await callum.request("skills/draft")).json()).toEqual(created);
+  expect(await (await callum.request("skills/draft")).json()).toEqual({
+    ...created,
+    usage: { total: 0, lastUsed: null, byAgent: [], byPerson: [] },
+  });
   const update = {
     description: "New description",
     instructions: "New instructions",
@@ -472,11 +476,60 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   expect((await call("use_skill", { name: "draft" })).content[0].text).toBe(
     "Write notes.\n\nOther files, read with use_skill and file:\n- b",
   );
-  expect(
-    (await call("use_skill", { name: "draft", file: "b" })).content[0].text,
-  ).toBe("B");
+  if (db.kind !== "pglite") throw Error("Expected PGlite");
+  const client = db.client.$client;
+  const query = client.query.bind(client);
+  let hang = false;
+  const writes = vi
+    .spyOn(client, "query")
+    .mockImplementation(async (...args) => {
+      if (args[0].startsWith('insert into "skill_use"')) {
+        if (hang) return new Promise(() => {});
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return query(...args);
+    });
+  try {
+    expect(
+      (await call("use_skill", { name: "draft", file: "b" })).content[0].text,
+    ).toBe("B");
+    const recorded = await db.client
+      .select()
+      .from(skillUse)
+      .where(eq(skillUse.userId, owner.userId));
+    expect(recorded).toHaveLength(2);
+    expect(recorded[0]).toMatchObject({
+      userId: owner.userId,
+      agent: "Claude Code",
+      createdAt: expect.any(Date),
+    });
+    hang = true;
+    expect(
+      (await call("use_skill", { name: "draft", file: "b" })).content[0].text,
+    ).toBe("B");
+  } finally {
+    writes.mockRestore();
+  }
   expect((await call("use_skill", { name: "draft", file: "a" })).isError).toBe(
     true,
+  );
+  expect((await (await owner.request("skills/draft")).json()).usage.total).toBe(
+    2,
+  );
+  await db.client.$client.exec(
+    "alter table skill_use add constraint refuse_event check (false) not valid",
+  );
+  try {
+    expect(
+      (await call("use_skill", { name: "draft" })).isError,
+    ).toBeUndefined();
+  } finally {
+    await db.client.$client.exec(
+      "alter table skill_use drop constraint refuse_event",
+    );
+  }
+  expect((await (await owner.request("skills/draft")).json()).usage.total).toBe(
+    2,
   );
   const historyLines = (
     await call("skill_history", { name: "draft" })
@@ -2045,4 +2098,123 @@ test("publishes current stack members and copies selected skills into another wo
   expect((await read()).status).toBe(404);
   expect(await (await read()).json()).toEqual(message);
   expect((await (await link(true)).json()).token).not.toBe(token);
+});
+test("reports visible skill uses in UTC windows and restricts person attribution", async () => {
+  const admin = await person("Fern", "fern@fallow.example"),
+    member = await person("Vale", "vale@fallow.example");
+  const ws = await (
+    await admin.request("workspaces", "POST", { name: "Fallow" })
+  ).json();
+  await db.client
+    .insert(membership)
+    .values({ workspaceId: ws.id, userId: member.userId, role: "member" });
+  for (const name of ["guide", "idle", "hidden"]) {
+    await admin.request("skills", "POST", {
+      name,
+      description: "Field notes",
+      instructions: "Write notes",
+    });
+    if (name !== "hidden")
+      await admin.request("skills/" + name + "/access", "PUT", {
+        grants: [{ kind: "workspace", level: "use" }],
+      });
+  }
+  const skills = await db.client
+    .select()
+    .from(skill)
+    .where(eq(skill.workspaceId, ws.id));
+  const id = (name: string) => skills.find((r) => r.name === name)!.id;
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  for (const [name, age] of [
+    ["guide", 6],
+    ["guide", 7],
+    ["guide", 30],
+    ["hidden", 0],
+    ["idle", 91],
+  ] as const)
+    await db.client.insert(skillUse).values({
+      skillId: id(name),
+      userId: member.userId,
+      agent: "Finch",
+      createdAt: new Date(+today - age * 86400000),
+    });
+  const read = async (caller: typeof member, path: string) =>
+    await (await caller.request(path)).json();
+  const report = await read(member, "usage?window=7");
+  expect(report).toMatchObject({
+    total: 1,
+    visibleSkills: 2,
+    skillsUsed: 1,
+    byAgent: [{ name: "Finch", uses: 1 }],
+    unused: [{ name: "idle", uses: 0, lastUsed: expect.any(String) }],
+  });
+  expect(report.days).toHaveLength(7);
+  expect(report.days[0].uses).toBe(1);
+  const detail = await read(member, "skills/guide?window=90");
+  expect(detail.usage).toMatchObject({
+    total: 3,
+    lastUsed: new Date(+today - 6 * 86400000).toISOString(),
+    byAgent: [{ name: "Finch", uses: 3 }],
+  });
+  await admin.request("stacks", "POST", { name: "kit", description: "Notes" });
+  await admin.request("stacks/kit", "PUT", { skills: ["guide"] });
+  await admin.request("stacks/kit/access", "PUT", {
+    grants: [{ kind: "workspace", level: "use" }],
+  });
+  const list = await read(member, "skills"),
+    stack = await read(member, "stacks/kit");
+  for (const rows of [list, stack.skills])
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        name: "guide",
+        uses: 2,
+        lastUsed: detail.usage.lastUsed,
+      }),
+    );
+  for (const value of [report, detail.usage, ...list, ...stack.skills]) {
+    expect(value).not.toHaveProperty("byPerson");
+    expect(value).not.toHaveProperty("people");
+  }
+  expect(await read(admin, "usage")).toMatchObject({
+    visibleSkills: 3,
+    total: 3,
+    people: 1,
+    byPerson: [{ name: "Vale", uses: 3 }],
+  });
+  expect((await read(admin, "skills/guide")).usage.byPerson).toEqual([
+    { name: "Vale", uses: 2 },
+  ]);
+  await db.client
+    .delete(membership)
+    .where(eq(membership.userId, member.userId));
+  expect((await read(admin, "usage")).byPerson).toEqual([
+    { name: "Former member", uses: 3 },
+  ]);
+  for (const name of ["Elm", "Ash", "Moss", "Reed"]) {
+    const contributor = await person(
+      name,
+      name.toLowerCase() + "@fallow.example",
+    );
+    await db.client.insert(membership).values({
+      workspaceId: ws.id,
+      userId: contributor.userId,
+      role: "member",
+    });
+    await db.client.insert(skillUse).values({
+      skillId: id("guide"),
+      userId: contributor.userId,
+      agent: "Finch",
+    });
+  }
+  const people = (await read(admin, "skills/guide")).usage.byPerson;
+  expect(people).toHaveLength(4);
+  expect(people[3]).toEqual({ name: "2 others", uses: 2 });
+  await admin.request("skills/guide", "DELETE");
+  expect(
+    await db.client
+      .select()
+      .from(skillUse)
+      .where(eq(skillUse.skillId, id("guide"))),
+  ).toEqual([]);
 });

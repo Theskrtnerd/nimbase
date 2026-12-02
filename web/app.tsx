@@ -9,6 +9,7 @@ import { AppShell } from "./components/app-shell";
 import { Consent, ResumeAuthorization } from "./pages/consent";
 import { JoinGate, SessionGate } from "./session";
 
+import { Usage } from "./pages/usage";
 import { People } from "./pages/people";
 import { Integrations } from "./pages/integrations";
 import { Settings } from "./pages/settings";
@@ -104,6 +105,7 @@ export function App() {
           <Route path="/stacks/:name" element={<StackPage />} />
           <Route path="*" element={<PageHeader>Page not found</PageHeader>} />
           <Route path="/shared" element={<AllSkills key="shared" shared />} />
+          <Route path="/usage" element={<Usage />} />
           <Route path="/people" element={<People />} />
           <Route path="/integrations" element={<Integrations />} />
           <Route path="/settings" element={<Settings />} />

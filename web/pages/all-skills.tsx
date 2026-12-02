@@ -1,3 +1,4 @@
+import { UsageCells, UsesHeader, sortedUses } from "./usage";
 import { Input } from "../components/ui/input";
 import { ImportSkill, uploadSkill } from "../components/import-skill";
 import {
@@ -49,6 +50,7 @@ export function AllSkills({
   shared?: boolean;
   mine?: boolean;
 }) {
+  const [direction, sort] = useState(0);
   const [importing, setImporting] = useState(false),
     [revision, refresh] = useState(0),
     [message, setMessage] = useState("");
@@ -105,29 +107,30 @@ export function AllSkills({
           (data && (
             <Card className="overflow-x-auto">
               {data.length ? (
-                <Table className="min-w-190 table-fixed">
+                <Table className="min-w-250 table-fixed">
                   <colgroup>
                     <col className="w-56 max-lg:w-44" />
                     <col />
                     <col className="w-40 max-lg:w-32" />
                     <col className="w-20" />
+                    <col className="w-24" />
+                    <col className="w-24" />
                     <col className="w-56 max-lg:w-48" />
                   </colgroup>
                   <thead>
                     <TableHeaderRow>
-                      {[
-                        "Name",
-                        "Description",
-                        "Shared with",
-                        "Version",
-                        "Last change",
-                      ].map((label) => (
-                        <TableHead key={label}>{label}</TableHead>
-                      ))}
+                      {["Name", "Description", "Shared with", "Version"].map(
+                        (label) => (
+                          <TableHead key={label}>{label}</TableHead>
+                        ),
+                      )}
+                      <UsesHeader direction={direction} change={sort} />
+                      <TableHead>Last used</TableHead>
+                      <TableHead>Last change</TableHead>
                     </TableHeaderRow>
                   </thead>
                   <tbody>
-                    {data.map((row) => (
+                    {sortedUses(data, direction).map((row) => (
                       <TableRow
                         key={row.name}
                         className={
@@ -159,6 +162,7 @@ export function AllSkills({
                         <TableCell className="font-mono">
                           v{row.version}
                         </TableCell>
+                        <UsageCells row={row} />
                         <TableCell className="text-label text-ink-faint truncate">
                           {ago(row.createdAt)} ·{" "}
                           {row.authorAgent

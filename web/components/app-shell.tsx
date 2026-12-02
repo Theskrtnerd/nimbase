@@ -26,6 +26,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router";
 import {
   ChevronsUpDown,
   Contact,
+  ChartNoAxesColumn,
   Monitor,
   LifeBuoy,
   Sun,
@@ -57,6 +58,7 @@ export const views = [
 ] as const;
 export const workspace = [
   ["/people", "People", Contact],
+  ["/usage", "Usage", ChartNoAxesColumn],
   ["/integrations", "Integrations", Plug],
   ["/settings", "Settings", Settings],
 ] as const;

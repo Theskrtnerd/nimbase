@@ -4,10 +4,6 @@ What we plan to build. [DECISIONS.md](DECISIONS.md) says what the product does t
 
 Nimbase is where a team keeps its agent skills, grouped into stacks, for every agent they use. A stack is a named set of skills for one kind of work, and each person turns on the stacks they want.
 
-## Next
-
-- Track skill usage: which skills ran, for whom, in which agent, and which nobody uses.
-
 ## Stacks
 
 - Give each stack a front page: what it is for and which skill to start with.

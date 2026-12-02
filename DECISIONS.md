@@ -87,6 +87,12 @@ Where the product and the infrastructure stand.
 - Adding a stack copies the selected skills with fresh history, skips names already taken and keeps no connection to the publisher.
 - Links cover people outside the workspace. There are no email guests for now.
 
+## Usage
+
+- Each successful `use_skill` read waits up to one second to record the skill, person, agent and time, and returns the skill even if the write fails. Copies used from files on a laptop are not counted.
+- Members see totals, last use and agents for visible skills. Admins see every skill, people counts and the split by person.
+- Usage covers 7, 30 or 90 UTC days, with 30 days by default and in lists.
+
 ## Versions
 
 - Every save makes a numbered version. The newest is live.
