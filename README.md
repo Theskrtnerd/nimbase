@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Theskrtnerd/nimbase/actions/workflows/ci.yml"><img src="https://github.com/Theskrtnerd/nimbase/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/nimbase-hq/nimbase/actions/workflows/ci.yml"><img src="https://github.com/nimbase-hq/nimbase/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-0f1319" alt="Licence: AGPL-3.0" /></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-0f1319" alt="Pull requests welcome" /></a>
 </p>
@@ -75,7 +75,7 @@ Claude Code, Codex and Cursor can also install the [plugin](plugins/nimbase).
 Needs Docker.
 
 ```bash
-git clone https://github.com/Theskrtnerd/nimbase
+git clone https://github.com/nimbase-hq/nimbase
 cd nimbase
 echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)" > .env
 docker compose up

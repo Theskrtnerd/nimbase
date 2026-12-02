@@ -19,7 +19,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path-to-signatures: signatures/cla.json
-          path-to-document: https://github.com/Theskrtnerd/nimbase/blob/main/CLA.md
+          path-to-document: https://github.com/nimbase-hq/nimbase/blob/main/CLA.md
           branch: cla-signatures
           allowlist: Theskrtnerd,dependabot[bot],*[bot],Claude*
           lock-pullrequest-aftermerge: false

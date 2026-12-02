@@ -12,7 +12,7 @@ The plugin adds two things:
 Claude Code:
 
 ```
-/plugin marketplace add Theskrtnerd/nimbase
+/plugin marketplace add nimbase-hq/nimbase
 /plugin install nimbase@nimbase
 ```
 
@@ -21,7 +21,7 @@ Then run `/mcp` and sign in.
 Codex:
 
 ```
-codex plugin marketplace add Theskrtnerd/nimbase
+codex plugin marketplace add nimbase-hq/nimbase
 codex plugin add nimbase@nimbase
 ```
 

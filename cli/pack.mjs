@@ -26,9 +26,9 @@ writeFileSync(
       homepage: "https://skills.nimbase.ai",
       repository: {
         type: "git",
-        url: "git+https://github.com/Theskrtnerd/nimbase.git",
+        url: "git+https://github.com/nimbase-hq/nimbase.git",
       },
-      bugs: "https://github.com/Theskrtnerd/nimbase/issues",
+      bugs: "https://github.com/nimbase-hq/nimbase/issues",
       keywords: ["agent-skills", "claude-code", "codex", "cursor", "mcp"],
       type: "module",
       bin: { nimbase: "cli/index.js" },

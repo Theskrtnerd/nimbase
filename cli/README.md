@@ -33,4 +33,4 @@ nimbase sync
 
 ## Licence
 
-[AGPL-3.0](https://github.com/Theskrtnerd/nimbase/blob/main/LICENSE). Source at [github.com/Theskrtnerd/nimbase](https://github.com/Theskrtnerd/nimbase).
+[AGPL-3.0](https://github.com/nimbase-hq/nimbase/blob/main/LICENSE). Source at [github.com/nimbase-hq/nimbase](https://github.com/nimbase-hq/nimbase).
