@@ -109,15 +109,6 @@ Where the product and the infrastructure stand.
 - Public on GitHub, with its full history.
 - Outside changes come as pull requests. A contributor signs an agreement before their first one is merged.
 
-## Order
-
-Built: sign-in, skills with versions, the connector, the hosted app, people and teams, sharing, history, stacks, the plugin, Docker and the CLI.
-
-Next:
-
-1. Publish the CLI on npm.
-2. List the plugin in each app's directory.
-
 ## Later
 
 - Scan a skill on save.
