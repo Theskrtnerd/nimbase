@@ -15,7 +15,19 @@ import {
 } from "../components/ui/table";
 import { ago, request, useResource } from "../lib/api";
 import { useAction } from "../lib/action";
-import { repoProblems } from "../../shared/skills";
+import { Link } from "react-router";
+import { Layers } from "lucide-react";
+import { Tag } from "../components/ui/tag";
+import { Select } from "../components/ui/select";
+import { Checkbox } from "../components/ui/checkbox";
+import { Input } from "../components/ui/input";
+import { SubjectPicker } from "../components/share";
+import {
+  connectionPreview,
+  skillAccess,
+  skillName,
+  repoProblems,
+} from "../../shared/skills";
 const installations = z.array(
   z.object({
     installationId: z.string(),
@@ -28,6 +40,17 @@ const installations = z.array(
         skillCount: z.number(),
         syncedAt: z.string().nullable(),
         problems: repoProblems,
+        legacy: z.boolean().optional(),
+        stacks: z
+          .array(
+            z.object({
+              name: z.string(),
+              skillCount: z.number(),
+              audience: z.string().nullable(),
+              owner: z.string().nullable().optional(),
+            }),
+          )
+          .default([]),
         warnings: z.array(z.string()).default([]),
       }),
     ),
@@ -58,6 +81,7 @@ function InstallLink({
   );
 }
 function GitHubAccounts() {
+  const [connecting, setConnecting] = useState<RepoTarget>();
   const [revision, refresh] = useState(0);
   const { data, error } = useResource("github/repos", installations, revision);
   const [selected, select] = useState<{
@@ -117,7 +141,7 @@ function GitHubAccounts() {
           <Table>
             <thead>
               <TableHeaderRow>
-                {["Repo", "Skills", "Status", ""].map((label) => (
+                {["Repo", "Stacks", "Status", ""].map((label) => (
                   <TableHead key={label}>{label}</TableHead>
                 ))}
               </TableHeaderRow>
@@ -135,7 +159,10 @@ function GitHubAccounts() {
                       >
                         {r.fullName}
                       </TableCell>
-                      <TableCell>{r.id ? r.skillCount : "–"}</TableCell>
+                      <TableCell>
+                        {r.id && !r.legacy ? r.stacks.length : "–"}
+                      </TableCell>
+
                       <TableCell
                         className={r.problems.length ? "" : "text-ink-faint"}
                       >
@@ -153,6 +180,21 @@ function GitHubAccounts() {
                       <TableCell className="text-right whitespace-nowrap">
                         {r.id ? (
                           <>
+                            {r.legacy && (
+                              <Button
+                                variant="bare"
+                                onClick={() =>
+                                  setConnecting({
+                                    legacy: true,
+                                    installationId: i.installationId,
+                                    repoId: r.repoId,
+                                    fullName: r.fullName,
+                                  })
+                                }
+                              >
+                                Make stacks
+                              </Button>
+                            )}
                             <Button
                               variant="bare"
                               disabled={action.busy}
@@ -180,7 +222,8 @@ function GitHubAccounts() {
                           <Button
                             disabled={action.busy}
                             onClick={() =>
-                              change("", "POST", {
+                              setConnecting({
+                                fullName: r.fullName,
                                 installationId: i.installationId,
                                 repoId: r.repoId,
                               })
@@ -191,6 +234,27 @@ function GitHubAccounts() {
                         )}
                       </TableCell>
                     </TableRow>
+                    {r.stacks.map((s) => (
+                      <TableRow key={s.name} className="bg-sub text-ink-soft">
+                        <TableCell>
+                          <Link
+                            className="flex items-center gap-2 pl-4 font-mono"
+                            to={"/stacks/" + s.name}
+                          >
+                            <Layers size={14} />
+                            {s.name}
+                          </Link>
+                        </TableCell>
+                        <TableCell>
+                          {s.skillCount}{" "}
+                          {s.skillCount === 1 ? "skill" : "skills"}
+                        </TableCell>
+                        <TableCell colSpan={2}>
+                          {s.audience ??
+                            (s.owner ? "Only " + s.owner : "Only me")}
+                        </TableCell>
+                      </TableRow>
+                    ))}
                     {!!r.warnings.length && (
                       <TableRow>
                         <TableCell colSpan={4} className="text-ink-soft py-2">
@@ -223,6 +287,16 @@ function GitHubAccounts() {
       {(action.error || error || message) && (
         <p role="status">{action.error || error || message}</p>
       )}
+      {connecting && (
+        <ConnectRepo
+          target={connecting}
+          close={() => setConnecting(undefined)}
+          connected={() => {
+            setConnecting(undefined);
+            refresh((v) => v + 1);
+          }}
+        />
+      )}
       <Dialog
         open={!!selected}
         onOpenChange={(open) => {
@@ -248,5 +322,251 @@ function GitHubAccounts() {
         </DialogContent>
       </Dialog>
     </section>
+  );
+}
+type RepoTarget = {
+  legacy?: boolean;
+  installationId: string;
+  repoId: string;
+  fullName: string;
+};
+type Grant = z.infer<typeof skillAccess>["grants"][number];
+type Choice = {
+  name: string;
+  checked: boolean;
+  audience: string;
+  people: Grant[];
+};
+function ConnectRepo({
+  target,
+  close,
+  connected,
+}: {
+  target: RepoTarget;
+  close: () => void;
+  connected: () => void;
+}) {
+  const workspace = useContext(Account)!.session.workspace!;
+  const [preview, setPreview] = useState<z.infer<typeof connectionPreview>>();
+  const [rows, setRows] = useState<Choice[]>([]);
+  const [error, setError] = useState("");
+  const action = useAction();
+  useEffect(() => {
+    let active = true;
+    request("github/repos/preview", connectionPreview, "POST", target)
+      .then((p) => {
+        if (active) {
+          setRows(
+            p.groups.map((g) => ({
+              name:
+                g.name
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, "-")
+                  .slice(0, 64)
+                  .replace(/^-|-$/g, "") || "skills",
+              checked: !!g.folders.length,
+              audience: target.legacy ? "workspace" : "me",
+              people: [],
+            })),
+          );
+          setPreview(p);
+        }
+      })
+      .catch((e: Error) => {
+        if (active) setError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [target]);
+  const market = preview?.kind === "Marketplace";
+  const picked = rows.filter((r) => r.checked);
+  const empty = preview && !preview.groups.some((g) => g.folders.length);
+  function change(i: number, values: Partial<Choice>) {
+    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...values } : r)));
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={() => {
+        if (!action.busy) close();
+      }}
+    >
+      <DialogContent
+        size={market ? "wide" : undefined}
+        title={"Connect " + target.fullName}
+        className="max-h-dvh overflow-y-auto"
+      >
+        {preview && !empty && (
+          <div className="flex items-center gap-2">
+            <Tag>{preview.kind}</Tag>
+            {market ? (
+              preview.groups.length + " plugins"
+            ) : (
+              <>
+                <span className="font-mono">{preview.groups[0].name}</span>
+                <span className="text-ink-faint">
+                  {preview.groups[0].version &&
+                    preview.groups[0].version.replace(/^v?/, "v") + " · "}
+                  {preview.groups[0].folders.length}{" "}
+                  {preview.groups[0].folders.length === 1 ? "skill" : "skills"}
+                </span>
+              </>
+            )}
+          </div>
+        )}
+        {!preview && !error && <p>Loading…</p>}
+        {empty && <p>No skills found in this repo.</p>}
+        {!empty &&
+          preview?.groups.map((g, i) => {
+            const row = rows[i];
+            return (
+              <div
+                className={
+                  market
+                    ? "grid grid-cols-[1rem_minmax(0,1fr)_4rem_10rem] items-center gap-3"
+                    : "grid gap-3"
+                }
+                key={g.folder}
+              >
+                {market && (
+                  <Checkbox
+                    aria-label={"Connect " + g.name}
+                    checked={row.checked}
+                    onChange={(e) => change(i, { checked: e.target.checked })}
+                  />
+                )}
+                {preview.kind !== "Skill" && (
+                  <label className="grid gap-1">
+                    {!market && "Stack name"}
+                    <Input
+                      mono
+                      className={
+                        market
+                          ? "border-transparent bg-transparent px-0 focus:px-2"
+                          : undefined
+                      }
+                      aria-label={
+                        market ? "Stack name for " + g.name : "Stack name"
+                      }
+                      disabled={!row.checked}
+                      value={row.name}
+                      onChange={(e) => change(i, { name: e.target.value })}
+                    />
+                    {market && (
+                      <span className="text-caption text-ink-faint truncate">
+                        {g.description}
+                      </span>
+                    )}
+                  </label>
+                )}
+                {market && (
+                  <span className="text-ink-faint text-right">
+                    {g.folders.length}{" "}
+                    {g.folders.length === 1 ? "skill" : "skills"}
+                  </span>
+                )}
+                <label className="grid gap-1">
+                  {!market && "Who gets it"}
+                  <Select
+                    aria-label={
+                      "Who gets it" + (market ? " for " + g.name : "")
+                    }
+                    disabled={!row.checked}
+                    value={row.audience}
+                    onChange={(e) => change(i, { audience: e.target.value })}
+                  >
+                    <option value="me">Only me</option>
+                    <option value="specific">Specific people</option>
+                    <option value="workspace">
+                      Everyone at {workspace.name}
+                    </option>
+                  </Select>
+                </label>
+                {row.checked && row.audience === "specific" && (
+                  <div className="col-span-full grid gap-2">
+                    <SubjectPicker
+                      grants={row.people}
+                      add={(g) => change(i, { people: [...row.people, g] })}
+                    />
+                    {row.people.map((g) => (
+                      <div key={g.kind + g.id} className="flex justify-between">
+                        {g.name}
+                        <Button
+                          variant="bare"
+                          onClick={() =>
+                            change(i, {
+                              people: row.people.filter((p) => p !== g),
+                            })
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        {(error || action.error) && <p role="alert">{error || action.error}</p>}
+        <DialogFooter className="justify-end gap-2">
+          <Button disabled={action.busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={
+              action.busy ||
+              !picked.length ||
+              picked.some(
+                (r) =>
+                  !skillName.safeParse(r.name).success ||
+                  (r.audience === "specific" && !r.people.length),
+              )
+            }
+            onClick={() =>
+              action.run(async () => {
+                await request("github/repos", z.unknown(), "POST", {
+                  ...target,
+                  sha: preview!.sha,
+                  choices: rows.flatMap((r, i) =>
+                    r.checked
+                      ? [
+                          {
+                            folder: preview!.groups[i].folder,
+                            name: r.name,
+                            grants:
+                              r.audience === "workspace"
+                                ? [
+                                    {
+                                      kind: "workspace",
+                                      subjectId: workspace.id,
+                                    },
+                                  ]
+                                : r.audience === "specific"
+                                  ? r.people.map((g) => ({
+                                      kind: g.kind,
+                                      subjectId: g.id,
+                                    }))
+                                  : [],
+                          },
+                        ]
+                      : [],
+                  ),
+                });
+                connected();
+              })
+            }
+          >
+            {market
+              ? "Connect " +
+                picked.length +
+                (picked.length === 1 ? " stack" : " stacks")
+              : "Connect"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

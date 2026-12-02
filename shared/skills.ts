@@ -162,3 +162,26 @@ export const skillAccess = z.object({
     }),
   ),
 });
+export const connectionChoice = z.object({
+  folder: z.string(),
+  name: skillName,
+  grants: z.array(
+    z.object({
+      kind: z.enum(["workspace", "user", "team"]),
+      subjectId: z.string(),
+    }),
+  ),
+});
+export const connectionPreview = z.object({
+  kind: z.enum(["Plugin", "Marketplace", "Folder of skills", "Skill"]),
+  sha: z.string(),
+  groups: z.array(
+    z.object({
+      folder: z.string(),
+      name: z.string(),
+      description: z.string(),
+      version: z.string().optional(),
+      folders: z.array(z.string()),
+    }),
+  ),
+});

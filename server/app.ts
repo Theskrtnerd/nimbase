@@ -3,7 +3,7 @@ import { githubLink, publicArchive } from "./public-import.js";
 import { recordFeedback, feedbackMessage } from "./feedback.js";
 import { rateLimit } from "./db/schema.js";
 import { github, installState, validState, matches } from "./github.js";
-import { syncRepo, disconnectRepo } from "./github-sync.js";
+import { previewRepo, syncRepo, disconnectRepo } from "./github-sync.js";
 import { githubRepo, githubInstallation } from "./db/schema.js";
 import { upload } from "./uploads.js";
 import { env } from "./env.js";
@@ -203,11 +203,18 @@ export function createApp(
                 (payload.repository.default_branch ?? repo.defaultBranch)
           )
             pending.push(repo);
-          if (event === "repository" && payload.action === "renamed")
+          if (event === "repository" && payload.action === "renamed") {
+            await tx
+              .update(stack)
+              .set({
+                originUrl: "https://github.com/" + payload.repository.full_name,
+              })
+              .where(eq(stack.repoId, repo.id));
             await tx
               .update(githubRepo)
               .set({ fullName: payload.repository.full_name })
               .where(eq(githubRepo.id, repo.id));
+          }
         }
       }
       if (event === "installation" && payload.action === "deleted")
@@ -444,6 +451,25 @@ export function createApp(
       return c.redirect("/integrations?github=failed");
     }
   });
+  async function repoStacks(workspaceId: string, ids: string[]) {
+    return db
+      .select({
+        repoId: stack.repoId,
+        name: stack.name,
+        skillCount: sql<number>`(select count(*)::int from ${stackSkill} where ${stackSkill.stackId}=${stack.id})`,
+        owner: user.name,
+        audience: sql<
+          string | null
+        >`(select case when bool_or(${stackGrant.kind}='workspace') then 'Everyone at ' || ${workspace.name} else string_agg(case when ${stackGrant.kind}='team' then (select ${team.name} from ${team} where ${team.id}=${stackGrant.subjectId}) || ' team' else (select ${user.name} from ${user} where ${user.id}=${stackGrant.subjectId}) end, ', ' order by ${stackGrant.kind},${stackGrant.subjectId}) end from ${stackGrant} where ${stackGrant.stackId}=${stack.id})`,
+      })
+      .from(stack)
+      .innerJoin(workspace, eq(workspace.id, stack.workspaceId))
+      .leftJoin(user, eq(user.id, stack.createdBy))
+      .where(
+        and(eq(stack.workspaceId, workspaceId), inArray(stack.repoId, ids)),
+      )
+      .orderBy(stack.name);
+  }
   async function repoRows(
     installation: typeof githubInstallation.$inferSelect,
   ) {
@@ -462,6 +488,10 @@ export function createApp(
       .from(skill)
       .where(eq(skill.workspaceId, installation.workspaceId))
       .groupBy(skill.repoId);
+    const linkedStacks = await repoStacks(
+      installation.workspaceId,
+      connected.map((r) => r.id),
+    );
     return visible.map((repo) => {
       const row = connected.find((r) => r.repoId === String(repo.id));
       return {
@@ -471,6 +501,8 @@ export function createApp(
         fullName: repo.full_name,
         private: repo.private,
         defaultBranch: repo.default_branch,
+        legacy: !!row && !row.selection,
+        stacks: linkedStacks.filter((s) => s.repoId === row?.id),
         connected: Boolean(row),
         id: row?.id ?? null,
         skillCount: counts.find((c) => c.id === row?.id)?.n ?? 0,
@@ -504,77 +536,218 @@ export function createApp(
       ),
     );
   });
-  app.post("/api/github/repos", async (c) => {
-    const input = await body(
-      c,
-      z.object({ installationId: z.string(), repoId: z.string() }),
-    );
-
-    const member = await db.transaction((tx) =>
-      memberContext(tx, c.get("userId"), true),
-    );
-    const [installation] = await db
-      .select()
-      .from(githubInstallation)
-      .where(
-        and(
-          eq(githubInstallation.id, input.installationId),
-          eq(githubInstallation.workspaceId, member.workspaceId),
-        ),
+  app.on(
+    "POST",
+    ["/api/github/repos", "/api/github/repos/preview"],
+    async (c) => {
+      const input = await body(
+        c,
+        z.object({
+          installationId: z.string(),
+          repoId: z.string(),
+          choices: z.array(api.connectionChoice).nonempty().optional(),
+          sha: z.string().optional(),
+        }),
       );
-    if (!installation) throw new SkillError(404, "Installation not found.");
-    const visible = (await repoRows(installation)).find(
-      (r) => r.repoId === input.repoId,
-    );
-    if (!visible) throw new SkillError(404, "Repository not found.");
-    const id = await db.transaction(async (tx) => {
-      const now = await memberContext(tx, c.get("userId"), true);
-      const [linked] = await tx
+
+      const member = await db.transaction((tx) =>
+        memberContext(tx, c.get("userId"), true),
+      );
+      const [installation] = await db
         .select()
         .from(githubInstallation)
         .where(
           and(
             eq(githubInstallation.id, input.installationId),
-            eq(githubInstallation.workspaceId, now.workspaceId),
+            eq(githubInstallation.workspaceId, member.workspaceId),
           ),
         );
-      if (!linked || now.workspaceId !== member.workspaceId)
-        throw new SkillError(404, "Installation not found.");
-      const [repo] = await tx
-        .insert(githubRepo)
-        .values({
-          ...input,
-          workspaceId: member.workspaceId,
-          connectedBy: member.userId,
-          fullName: visible.fullName,
-          defaultBranch: visible.defaultBranch,
-        })
-        .onConflictDoNothing()
-        .returning();
-      const id = repo?.id ?? visible.id;
-      if (!id) throw new SkillError(409, "Repository already connected.");
-      return id;
-    });
-    const result = await syncRepo(db, client, id, member.workspaceId);
-    const [row] = await db
-      .select()
-      .from(githubRepo)
-      .where(eq(githubRepo.id, id));
-    if (!row) throw new SkillError(404, "Repository not found.");
-    const [total] = await db
-      .select({ n: count() })
-      .from(skill)
-      .where(eq(skill.repoId, id));
-    return c.json({
-      ...visible,
-      id,
-      connected: true,
-      syncedAt: row.syncedAt,
-      ...readSyncReport(row.problems),
-      skillCount: total.n,
-      ...result,
-    });
-  });
+      if (!installation) throw new SkillError(404, "Installation not found.");
+      const visible = (await repoRows(installation)).find(
+        (r) => r.repoId === input.repoId,
+      );
+      if (!visible) throw new SkillError(404, "Repository not found.");
+      const preview =
+        c.req.path.endsWith("/preview") || input.choices
+          ? await previewRepo(client, visible.fullName, installation.id)
+          : null;
+      if (c.req.path.endsWith("/preview")) return c.json(preview);
+      if (!input.choices && !visible.legacy)
+        throw new SkillError(400, "Choose which skills to connect.");
+      if (preview && preview.sha !== input.sha)
+        throw new SkillError(409, "The repo changed. Open the dialog again.");
+      const connection = await db.transaction(async (tx) => {
+        const now = await memberContext(tx, c.get("userId"), true);
+        const [linked] = await tx
+          .select()
+          .from(githubInstallation)
+          .where(
+            and(
+              eq(githubInstallation.id, input.installationId),
+              eq(githubInstallation.workspaceId, now.workspaceId),
+            ),
+          );
+        if (!linked || now.workspaceId !== member.workspaceId)
+          throw new SkillError(404, "Installation not found.");
+        if (!input.choices) {
+          if (!visible.id) throw new SkillError(404, "Repository not found.");
+          return { id: visible.id };
+        }
+        const [repo] = await tx
+          .insert(githubRepo)
+          .values({
+            installationId: input.installationId,
+            repoId: input.repoId,
+            workspaceId: member.workspaceId,
+            connectedBy: member.userId,
+            fullName: visible.fullName,
+            defaultBranch: visible.defaultBranch,
+          })
+          .onConflictDoNothing()
+          .returning();
+        const id = repo?.id ?? visible.id;
+        if (!id) throw new SkillError(409, "Repository already connected.");
+        if (!preview) throw new SkillError(400, "Preview the repo first.");
+        const [current] = await tx
+          .select()
+          .from(githubRepo)
+          .where(eq(githubRepo.id, id));
+        if (!current || current.selection)
+          throw new SkillError(409, "Repository already connected.");
+        const { people, teams } = await directory(tx, now.workspaceId);
+        const picked = new Set<string>();
+        const existing = await tx
+          .select()
+          .from(skill)
+          .where(eq(skill.repoId, id));
+        for (const choice of input.choices) {
+          const group = preview.groups.find((g) => g.folder === choice.folder);
+          if (!group?.folders.length || picked.has(choice.folder))
+            throw new SkillError(400, "Choose each plugin once.");
+          picked.add(choice.folder);
+          if (
+            choice.grants.some((g) =>
+              g.kind === "workspace"
+                ? g.subjectId !== now.workspaceId
+                : g.kind === "user"
+                  ? !people.some((p) => p.id === g.subjectId)
+                  : !teams.some((t) => t.id === g.subjectId),
+            )
+          )
+            throw new SkillError(400, "Choose a subject in this workspace.");
+          if (
+            new Set(choice.grants.map((g) => g.kind + ":" + g.subjectId))
+              .size !== choice.grants.length
+          )
+            throw new SkillError(400, "Choose each subject once.");
+          if (preview.kind !== "Skill") {
+            const [row] = await tx
+              .insert(stack)
+              .values({
+                repoId: id,
+                folder: group.folder,
+                name: choice.name,
+                description: (group.description.trim() || choice.name).slice(
+                  0,
+                  1024,
+                ),
+                workspaceId: now.workspaceId,
+                createdBy: now.userId,
+                defaultOn: !repo,
+                originUrl: "https://github.com/" + visible.fullName,
+              })
+              .onConflictDoNothing()
+              .returning();
+            if (!row) throw new SkillError(409, "Choose another stack name.");
+            if (choice.grants.length)
+              await tx.insert(stackGrant).values(
+                choice.grants.map((g) => ({
+                  ...g,
+                  stackId: row.id,
+                  sharedBy: now.userId,
+                  level: "use" as const,
+                })),
+              );
+          }
+          for (const old of existing) {
+            if (!group.folders.includes(old.folder ?? "")) continue;
+            await tx
+              .delete(skillGrant)
+              .where(
+                and(
+                  eq(skillGrant.skillId, old.id),
+                  eq(skillGrant.kind, "workspace"),
+                ),
+              );
+            if (preview.kind === "Skill" && choice.grants.length)
+              await tx
+                .insert(skillGrant)
+                .values(
+                  choice.grants.map((g) => ({
+                    ...g,
+                    skillId: old.id,
+                    level: "use" as const,
+                  })),
+                )
+                .onConflictDoNothing();
+          }
+        }
+        const adopted = new Set(
+          preview.groups
+            .filter((g) => picked.has(g.folder))
+            .flatMap((g) => g.folders),
+        );
+        for (const old of existing) {
+          if (!adopted.has(old.folder ?? ""))
+            await tx
+              .update(skill)
+              .set({ repoId: null, folder: null, treeSha: null })
+              .where(eq(skill.id, old.id));
+        }
+        await tx
+          .update(githubRepo)
+          .set({
+            selection: JSON.stringify({
+              kind: preview.kind,
+              grants: preview.kind === "Skill" ? input.choices[0].grants : [],
+            }),
+          })
+          .where(eq(githubRepo.id, id));
+        const result = await syncRepo(
+          tx,
+          client,
+          id,
+          now.workspaceId,
+          preview.sha,
+        );
+        return { id, result };
+      });
+      const { id } = connection;
+      const result =
+        connection.result ??
+        (await syncRepo(db, client, id, member.workspaceId));
+      const [row] = await db
+        .select()
+        .from(githubRepo)
+        .where(eq(githubRepo.id, id));
+      if (!row) throw new SkillError(404, "Repository not found.");
+      const [total] = await db
+        .select({ n: count() })
+        .from(skill)
+        .where(eq(skill.repoId, id));
+      return c.json({
+        ...visible,
+        stacks: await repoStacks(member.workspaceId, [id]),
+        legacy: !row.selection,
+        id,
+        connected: true,
+        syncedAt: row.syncedAt,
+        ...readSyncReport(row.problems),
+        skillCount: total.n,
+        ...result,
+      });
+    },
+  );
   app.post("/api/github/repos/:id/sync", async (c) => {
     const member = await db.transaction((tx) =>
       memberContext(tx, c.get("userId"), true),
@@ -1482,6 +1655,16 @@ export function createApp(
             if (c.req.method === "PUT") {
               requireEdit(level);
               const { grants } = await body(c, api.replaceGrants);
+              if (
+                resource === stack &&
+                grants.some((g) => g.level === "edit") &&
+                (await tx.select().from(stack).where(eq(stack.id, id)))[0]
+                  ?.repoId
+              )
+                throw new SkillError(
+                  400,
+                  "Connected stacks grant can use access.",
+                );
               const rows = grants.map((g) => {
                 const subjectId = g.id ?? (g.kind === "workspace" ? ws.id : "");
                 if (
@@ -1707,6 +1890,7 @@ export function createApp(
           .select()
           .from(stack)
           .where(eq(stack.id, permission.id));
+        if (source?.repoId) throw new SkillError(403, "Edited in GitHub.");
         if (!source?.originUrl)
           throw new SkillError(400, "This stack has no import source.");
         const archive = await publicArchive(source.originUrl, fetcher);
@@ -1963,6 +2147,13 @@ export function createApp(
       ...status,
       name: row.name,
       description: row.description,
+      connection: row.repoId
+        ? {
+            id: row.repoId,
+            syncedAt: row.syncedAt,
+            problems: readSyncReport(row.problems).problems,
+          }
+        : undefined,
       origin: row.originUrl
         ? {
             url: row.originUrl,
@@ -2004,6 +2195,12 @@ export function createApp(
           .insert(stackState)
           .values({ stackId: p.id, userId: a.userId })
           .onConflictDoNothing();
+      if (
+        c.req.method !== "GET" &&
+        (await tx.select({ repoId: stack.repoId }).from(stack).where(where))[0]
+          ?.repoId
+      )
+        throw new SkillError(403, "Edited in GitHub.");
       if (c.req.method === "DELETE") {
         if (!p.canDelete)
           throw new SkillError(

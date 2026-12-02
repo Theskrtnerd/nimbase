@@ -134,6 +134,7 @@ export const githubRepo = pgTable(
     lastSha: text("last_sha"),
     syncedAt: time("synced_at"),
     problems: text(),
+    selection: text(),
     connectedBy: userRef("connected_by"),
   },
   (t) => [unique().on(t.workspaceId, t.repoId)],
@@ -442,6 +443,12 @@ export const stack = pgTable(
   "stack",
   {
     id: id(),
+    repoId: text("repo_id").references(() => githubRepo.id, {
+      onDelete: "set null",
+    }),
+    folder: text(),
+    problems: text(),
+    syncedAt: time("synced_at"),
     defaultOn: boolean("default_on").notNull().default(false),
     workspaceId: workspaceRef(),
     name: text().notNull(),

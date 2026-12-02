@@ -55,6 +55,7 @@ test("verifies installations, imports and reconciles skills through signed pushe
       revision = 1;
     let pauseCommit: (() => Promise<void>) | undefined;
     let extra: { path: string; type: string; sha: string; size: number }[] = [];
+    const manifests: Record<string, string> = {};
     const fetched: string[] = [];
     let folders = ["", "notes", "notes/draft"];
     const repo = {
@@ -144,9 +145,13 @@ test("verifies installations, imports and reconciles skills through signed pushe
         return Response.json({
           encoding: "base64",
           content: Buffer.from(
-            name === "invalid"
-              ? "invalid"
-              : "---\nname: " + name + "\ndescription: Notes\n---\n" + revision,
+            manifests[name!] ??
+              (name === "invalid"
+                ? "invalid"
+                : "---\nname: " +
+                  name +
+                  "\ndescription: Notes\n---\n" +
+                  revision),
           ).toString("base64"),
         });
       }
@@ -200,10 +205,17 @@ test("verifies installations, imports and reconciles skills through signed pushe
     expect(
       (await callback(otherState, other.cookie)).headers.get("location"),
     ).toContain("failed");
-    const connect = async () =>
-      (
-        await request("repos", "POST", { installationId: "7", repoId: "12" })
-      ).json();
+    const target = { installationId: "7", repoId: "12" };
+    const connect = async () => {
+      await db.client.insert(githubRepo).values({
+        ...target,
+        fullName: repo.full_name,
+        defaultBranch: "main",
+        connectedBy: owner.userId,
+        workspaceId: ws.id,
+      });
+      return (await request("repos", "POST", target)).json();
+    };
     const connected = await connect();
     expect(connected.imported).toEqual(["guide", "notes", "draft"]);
     await db.client
@@ -415,6 +427,213 @@ test("verifies installations, imports and reconciles skills through signed pushe
     folders = ["final"];
     names.final = "final";
     await connect();
+    async function choose(
+      folder: string,
+      name: string,
+      grants: { kind: string; subjectId: string }[] = [],
+    ) {
+      const preview = await (
+        await request("repos/preview", "POST", target)
+      ).json();
+      const input = {
+        ...target,
+        sha: preview.sha,
+        choices: [{ folder, name, grants }],
+      };
+      expect(
+        (await request("repos", "POST", input, member.cookie)).status,
+      ).toBe(403);
+      const response = await request("repos", "POST", input);
+      expect(response.status).toBe(200);
+      return (await response.json()).id as string;
+    }
+    const stackDetail = async (name: string) =>
+      (await owner.request("stacks/" + name)).json();
+    const shared = [{ kind: "user", subjectId: member.userId }];
+    failed = true;
+    expect(
+      (
+        await request("repos", "POST", {
+          ...target,
+          sha: "head" + revision,
+          choices: [{ folder: "", name: "converted", grants: shared }],
+        })
+      ).status,
+    ).toBe(500);
+    failed = false;
+    expect((await owner.request("stacks/converted")).status).toBe(404);
+    expect(
+      (await (await owner.request("skills/final/access")).json()).grants,
+    ).toMatchObject([{ kind: "workspace" }]);
+    const converted = await choose("", "converted", shared);
+    expect((await skill("final")).version).toBe(1);
+    expect((await (await member.request("stacks/converted")).json()).on).toBe(
+      true,
+    );
+    expect(
+      (await (await owner.request("skills/final/access")).json()).grants,
+    ).toEqual([]);
+    expect(
+      (await owner.request("stacks/converted", "PUT", { skills: [] })).status,
+    ).toBe(403);
+    expect(
+      (
+        await request(
+          "repos/" + converted + "/sync",
+          "POST",
+          undefined,
+          member.cookie,
+        )
+      ).status,
+    ).toBe(403);
+    await request("repos/" + converted, "DELETE");
+    expect((await stackDetail("converted")).origin).toBeUndefined();
+    expect(
+      (await owner.request("stacks/converted", "PUT", { skills: [] })).status,
+    ).toBe(200);
+    function manifest(path: string, content: unknown) {
+      manifests[path.split("/").at(-1)!] = JSON.stringify(content);
+      extra.push({
+        path,
+        sha: path.split("/").at(-1)!,
+        type: "blob",
+        size: 128,
+      });
+    }
+    folders = ["pack/notes", "elsewhere"];
+    names["pack/notes"] = "packed";
+    names.elsewhere = "outside";
+    manifest(".codex-plugin/plugin.json", {
+      name: "bundle",
+      description: "Notes",
+      skills: "pack",
+      version: "2.1.0",
+    });
+    const group = await (
+      await owner.request("teams", "POST", { name: "Reviewers" })
+    ).json();
+    await owner.request("teams/" + group.id, "PATCH", {
+      memberIds: [member.userId],
+    });
+    const plugin = await choose("", "chosen", [
+      { kind: "team", subjectId: group.id },
+    ]);
+    expect((await stackDetail("chosen")).origin.version).toBe("2.1.0");
+    expect((await (await member.request("stacks/chosen")).json()).on).toBe(
+      false,
+    );
+    expect(
+      (await (await owner.request("skills/packed/access")).json()).grants,
+    ).toEqual([]);
+    expect(
+      (
+        await owner.request("stacks/chosen/access", "PUT", {
+          grants: [{ kind: "user", id: member.userId, level: "edit" }],
+        })
+      ).status,
+    ).toBe(400);
+    const granted = await (
+      await owner.request("stacks/chosen/access", "PUT", {
+        grants: [{ kind: "workspace", level: "use" }],
+      })
+    ).json();
+    expect(granted.grants).toMatchObject([{ kind: "workspace", level: "use" }]);
+    expect(
+      (await (await member.request("stacks/chosen")).json()).sharedBy,
+    ).toBe("Callum Fraser");
+    expect(
+      (await owner.request("stacks/chosen/state", "PUT", { on: false })).status,
+    ).toBe(200);
+    expect(
+      (await (await owner.request("skills")).json()).find(
+        (s: { name: string }) => s.name === "packed",
+      ).reachesAgents,
+    ).toBe(false);
+    expect((await owner.request("skills/outside")).status).toBe(404);
+    folders.push("pack/extra", "pack/bad");
+    names["pack/extra"] = "extra";
+    names["pack/bad"] = "invalid";
+    revision++;
+    await webhook("push");
+    expect((await skill("packed")).version).toBe(2);
+    extra.push(
+      ...Array.from({ length: 239 }, (_, i) => ({
+        type: "blob",
+        path: "pack/bad/file" + i,
+        sha: "text",
+        size: 4,
+      })),
+    );
+    revision++;
+    await webhook("push");
+    const updated = await stackDetail("chosen");
+    expect(updated.skills.map((s: { name: string }) => s.name)).toEqual([
+      "extra",
+      "packed",
+    ]);
+    expect(updated.connection.problems).toEqual([
+      { folder: "pack/bad", reason: "240 files. The limit is 200." },
+    ]);
+    folders = ["pack/extra"];
+    revision++;
+    truncated = true;
+    await webhook("push");
+    truncated = false;
+    failed = true;
+    await webhook("push");
+    failed = false;
+    expect(await stackDetail("chosen")).toEqual(updated);
+    await webhook("push");
+    expect((await owner.request("skills/packed")).status).toBe(404);
+    const lastVersion = (await skill("extra")).version;
+    names["pack/extra"] = "revised";
+    revision++;
+    await request("repos/" + plugin + "/sync", "POST");
+    expect((await skill("revised")).version).toBe(lastVersion + 1);
+    expect((await stackDetail("chosen")).skills).toMatchObject([
+      { name: "revised" },
+    ]);
+    await request("repos/" + plugin, "DELETE");
+    extra = [];
+    folders = ["a/one", "b/two"];
+    names["a/one"] = "one";
+    names["b/two"] = "two";
+    manifest("marketplace.json", {
+      plugins: [
+        { name: "first", source: "a" },
+        { name: "second", source: "b" },
+      ],
+    });
+    const market = await choose("a", "first");
+    folders.push("b/new", "c/later");
+    names["c/later"] = "later";
+    const catalog = JSON.parse(manifests["marketplace.json"]);
+    catalog.plugins.push({ name: "later", source: "c" });
+    manifests["marketplace.json"] = JSON.stringify(catalog);
+    names["b/new"] = "ignored";
+    revision++;
+    await webhook("push");
+    expect((await stackDetail("first")).skills).toMatchObject([
+      { name: "one" },
+    ]);
+    for (const name of ["two", "ignored", "later"])
+      expect((await owner.request("skills/" + name)).status).toBe(404);
+    await request("repos/" + market, "DELETE");
+    extra = [];
+    folders = ["loose"];
+    names.loose = "loose";
+    const plain = await choose("", "plain", [
+      { kind: "workspace", subjectId: ws.id },
+    ]);
+    expect((await stackDetail("plain")).skills).toMatchObject([
+      { name: "loose" },
+    ]);
+    await request("repos/" + plain, "DELETE");
+    folders = [""];
+    names[""] = "solo";
+    await choose("", "solo", shared);
+    expect((await member.request("skills/solo")).status).toBe(200);
+    expect((await owner.request("stacks/solo")).status).toBe(404);
     await webhook("installation");
     expect((await owner.request("skills/final", "DELETE")).status).toBe(204);
     expect((await skill("renamed")).source).toBeUndefined();

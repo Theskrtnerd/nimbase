@@ -1,6 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
-import { ignoredSkillFile, isSkillText } from "./uploads.js";
-import { githubRepo, skill } from "./db/schema.js";
+import { isSkillText } from "./uploads.js";
+import { groupSkills, skillDocument, repoShape } from "./repo-shape.js";
+import { connectionChoice, connectionPreview } from "../shared/skills.js";
+import type { z } from "zod";
+import { githubRepo, skill, stack, stackSkill } from "./db/schema.js";
 import { github } from "./github.js";
 import {
   type Db,
@@ -10,40 +13,87 @@ import {
   lockWorkspace,
 } from "./skills.js";
 
-export function groupSkills<T extends { path: string; type: string }>(
-  tree: T[],
+type Client = ReturnType<typeof github>;
+async function readTree(client: Client, full: string, installationId: string) {
+  const token = await client.token(installationId);
+  const { default_branch: branch } = await client.repo(full, token);
+  const head = await client.commit(full, branch, "", token);
+  const tree = await client.tree(full, head.commit.tree.sha, token);
+  if (tree.truncated) throw new Error("This repo is too large to scan.");
+  return { token, branch, head, tree };
+}
+async function detect(
+  client: Client,
+  full: string,
+  scan: Awaited<ReturnType<typeof readTree>>,
+  selectedFolders?: Set<string>,
 ) {
-  const entries = tree.filter(
-    (e) => !e.path.split("/").some((s) => s === "node_modules" || s === ".git"),
-  );
-  const folders = entries
-    .filter((e) => e.type === "blob" && e.path.split("/").at(-1) === "SKILL.md")
-    .map((e) => e.path.split("/").slice(0, -1).join("/"))
-    .sort();
-  if (folders.length > 200)
-    throw new SkillError(400, "Use at most 200 skill folders.");
-  const grouped = new Map(folders.map((folder) => [folder, [] as T[]]));
-  for (const entry of entries) {
-    if (entry.type !== "blob" || ignoredSkillFile(entry.path)) continue;
-    const segments = entry.path.split("/");
-    segments.pop();
-    while (true) {
-      const files = grouped.get(segments.join("/"));
-      if (files) {
-        files.push(entry);
-        break;
-      }
-      if (!segments.length) break;
-      segments.pop();
-    }
+  const entries = scan.tree.tree.filter((e) => e.type === "blob");
+  const cache = new Map<string, Promise<Buffer>>();
+  function read(entry: (typeof entries)[number]) {
+    const data =
+      cache.get(entry.sha) ?? client.blob(full, entry.sha, scan.token);
+    cache.set(entry.sha, data);
+    return data;
   }
-  return grouped;
+  const shape = await repoShape(entries, "", (p) => p, read, selectedFolders);
+  const kind = shape.kind;
+  const groups = await Promise.all(
+    (
+      shape.plugins?.filter(
+        (p) => p.skillCount || selectedFolders?.has(p.folder),
+      ) ?? [
+        {
+          folder: "",
+          name: shape.plugin?.name ?? full.split("/")[1],
+          description: shape.plugin?.description ?? "",
+        },
+      ]
+    ).map(async (p) => {
+      const part = p.folder
+        ? await repoShape(
+            entries.filter((e) => e.path.startsWith(p.folder + "/")),
+            p.folder,
+            (q) => q,
+            read,
+          )
+        : shape;
+      return {
+        ...p,
+        version: part.plugin?.version,
+        folders: part.entries
+          .filter((e) => skillDocument(e.path))
+          .map((e) => e.path.split("/").slice(0, -1).join("/"))
+          .sort(),
+      };
+    }),
+  );
+  return connectionPreview.parse({ kind, groups, sha: scan.head.sha });
+}
+export async function previewRepo(
+  client: Client,
+  full: string,
+  installationId: string,
+) {
+  return detect(client, full, await readTree(client, full, installationId));
 }
 export async function disconnectRepo(tx: Db, id: string) {
   await tx
     .update(skill)
     .set({ repoId: null, folder: null, treeSha: null })
     .where(eq(skill.repoId, id));
+  await tx
+    .update(stack)
+    .set({
+      repoId: null,
+      folder: null,
+      originUrl: null,
+      originVersion: null,
+      originSha: null,
+      syncedAt: null,
+      problems: null,
+    })
+    .where(eq(stack.repoId, id));
   await tx.delete(githubRepo).where(eq(githubRepo.id, id));
 }
 export async function syncRepo(
@@ -51,6 +101,7 @@ export async function syncRepo(
   client: ReturnType<typeof github>,
   id: string,
   workspaceId: string,
+  expectedSha?: string,
 ) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const [repo] = await db
@@ -82,14 +133,32 @@ export async function syncRepo(
         })
         .from(skill)
         .where(eq(skill.repoId, id));
-      const token = await client.token(repo.installationId),
-        full = repo.fullName;
-      const { default_branch: branch } = await client.repo(full, token);
-      const head = await client.commit(full, branch, "", token);
-      const tree = await client.tree(full, head.commit.tree.sha, token);
-      if (tree.truncated) throw new Error("This repo is too large to scan.");
-      const grouped = groupSkills(tree.tree);
-      const folders = [...grouped.keys()];
+      const full = repo.fullName;
+      const scan = await readTree(client, full, repo.installationId);
+      const { token, branch, head, tree } = scan;
+      if (expectedSha && expectedSha !== head.sha)
+        throw new SkillError(409, "The repo changed. Open the dialog again.");
+      const config: {
+        kind: z.infer<typeof connectionPreview>["kind"];
+        grants: z.infer<typeof connectionChoice>["grants"];
+      } | null = repo.selection ? JSON.parse(repo.selection) : null;
+      const linked = config
+        ? await db.select().from(stack).where(eq(stack.repoId, id))
+        : [];
+      const selectedFolders = new Set(
+        linked.flatMap((row) => (row.folder === null ? [] : [row.folder])),
+      );
+      const shape = config
+        ? await detect(client, full, scan, selectedFolders)
+        : null;
+      if (config && config.kind !== shape?.kind)
+        throw new SkillError(409, "The repository shape changed.");
+      const groups = shape?.groups ?? [];
+      const included = new Set(groups.flatMap((g) => g.folders));
+      const grouped = groupSkills(tree.tree, config ? included : undefined);
+      const folders = [...grouped.keys()].filter(
+        (f) => !config || included.has(f),
+      );
       const names = new Set<string>();
       for (const folder of folders) {
         const prefix = folder ? folder + "/" : "";
@@ -98,7 +167,11 @@ export async function syncRepo(
           : tree.sha;
         const old = existing.find((s) => s.folder === folder);
         try {
-          if (old?.treeSha === treeSha && !names.has(old.name)) {
+          if (
+            !expectedSha &&
+            old?.treeSha === treeSha &&
+            !names.has(old.name)
+          ) {
             names.add(old.name);
             continue;
           }
@@ -108,6 +181,7 @@ export async function syncRepo(
           const blobs = candidates.filter((e) => {
             if ((e.size ?? 0) <= 1048576) return true;
             const warning = e.path + " exceeds 1 MB.";
+            if (config) throw new SkillError(400, warning);
             warnings.push(warning);
             skipped.push(warning);
             return false;
@@ -136,10 +210,15 @@ export async function syncRepo(
                 path: path.slice(prefix.length),
                 content: data.toString(),
               });
-              if (files.length > 200)
+              if (!config && files.length > 200)
                 throw new SkillError(400, "Use at most 200 files.");
             }
           }
+          if (config && files.length > 200)
+            throw new SkillError(
+              400,
+              files.length + " files. The limit is 200.",
+            );
           const { name } = skillMetadata(files);
           if (names.has(name))
             throw new SkillError(409, "Duplicate skill name: " + name);
@@ -162,13 +241,39 @@ export async function syncRepo(
           .where(eq(githubRepo.id, id));
         if (
           !current ||
+          current.selection !== repo.selection ||
           current.lastSha !== repo.lastSha ||
           current.fullName !== repo.fullName
         )
           return false;
+        if (config)
+          for (const removed of existing.filter(
+            (s) => !included.has(s.folder ?? ""),
+          ))
+            await scan.delete(skill).where(eq(skill.id, removed.id));
         for (const { folder, files, name, old, treeSha, commit } of changes) {
           try {
             await scan.transaction(async (tx) => {
+              if (config && old && old.name !== name) {
+                const [taken] = await tx
+                  .select({ id: skill.id })
+                  .from(skill)
+                  .where(
+                    and(
+                      eq(skill.workspaceId, workspaceId),
+                      eq(skill.name, name),
+                    ),
+                  );
+                if (taken)
+                  throw new SkillError(
+                    409,
+                    "A skill with this name already exists.",
+                  );
+                await tx
+                  .update(skill)
+                  .set({ name })
+                  .where(eq(skill.id, old.id));
+              }
               await saveSkill(
                 tx,
                 { userId: repo.connectedBy, workspaceId },
@@ -184,6 +289,7 @@ export async function syncRepo(
                 null,
                 undefined,
                 {
+                  grants: config?.grants,
                   repoId: id,
                   folder,
                   treeSha,
@@ -193,7 +299,7 @@ export async function syncRepo(
                   commitAuthor: commit.commit.author.name,
                 },
               );
-              if (old && old.name !== name)
+              if (!config && old && old.name !== name)
                 await tx
                   .delete(skill)
                   .where(and(eq(skill.id, old.id), eq(skill.folder, folder)));
@@ -205,12 +311,58 @@ export async function syncRepo(
             skipped.push((folder || ".") + ": " + e.message);
           }
         }
-        for (const s of await scan
-          .select()
-          .from(skill)
-          .where(eq(skill.repoId, id)))
-          if (!folders.includes(s.folder!))
-            await scan.delete(skill).where(eq(skill.id, s.id));
+        if (!config)
+          for (const s of await scan
+            .select()
+            .from(skill)
+            .where(eq(skill.repoId, id)))
+            if (!folders.includes(s.folder!))
+              await scan.delete(skill).where(eq(skill.id, s.id));
+        if (config) {
+          const members = await scan
+            .select()
+            .from(skill)
+            .where(eq(skill.repoId, id));
+          const failedFolders = new Set(
+            problems.map((p) => (p.folder === "." ? "" : p.folder)),
+          );
+          for (const member of members) {
+            if (member.treeSha && failedFolders.has(member.folder ?? ""))
+              await scan
+                .update(skill)
+                .set({ treeSha: null })
+                .where(eq(skill.id, member.id));
+          }
+          for (const connectedStack of linked) {
+            const group = groups.find(
+              (g) => g.folder === connectedStack.folder,
+            );
+            await scan
+              .delete(stackSkill)
+              .where(eq(stackSkill.stackId, connectedStack.id));
+            const rows = (group?.folders ?? []).flatMap((folder, position) => {
+              const member = members.find((m) => m.folder === folder);
+              return member
+                ? [{ stackId: connectedStack.id, skillId: member.id, position }]
+                : [];
+            });
+            if (rows.length) await scan.insert(stackSkill).values(rows);
+            await scan
+              .update(stack)
+              .set({
+                originSha: head.sha,
+                originVersion: group?.version ?? null,
+                syncedAt: new Date(),
+                problems: JSON.stringify({
+                  problems: problems.filter((p) =>
+                    group?.folders.includes(p.folder === "." ? "" : p.folder),
+                  ),
+                  warnings: [],
+                }),
+              })
+              .where(eq(stack.id, connectedStack.id));
+          }
+        }
         await scan
           .update(githubRepo)
           .set({
@@ -224,6 +376,7 @@ export async function syncRepo(
       });
       if (!applied) continue;
     } catch (error) {
+      if (expectedSha) throw error;
       imported.length = 0;
       const warning =
         error instanceof Error ? error.message : "GitHub sync failed.";
@@ -236,6 +389,7 @@ export async function syncRepo(
           and(
             eq(githubRepo.id, id),
             sql`${githubRepo.lastSha} is not distinct from ${repo.lastSha}`,
+            sql`${githubRepo.selection} is not distinct from ${repo.selection}`,
           ),
         );
     }

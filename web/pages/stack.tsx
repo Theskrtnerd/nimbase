@@ -1,5 +1,7 @@
 import { GitHubMark } from "../components/ui/github-mark";
-import { useEffect, useState } from "react";
+import { Account } from "../session";
+import { ago } from "../lib/api";
+import { useContext, useEffect, useState } from "react";
 import {
   Link,
   useLocation,
@@ -18,7 +20,7 @@ import {
 } from "../../shared/skills";
 import { request, useResource } from "../lib/api";
 import { useAction } from "../lib/action";
-import { Share } from "../components/share";
+import { grantName, Share } from "../components/share";
 import { PageHeader } from "../components/page-header";
 import { Breadcrumb } from "../components/ui/breadcrumb";
 import { Button } from "../components/ui/button";
@@ -95,6 +97,13 @@ const stack = status.extend({
   description,
   level,
   canDelete: z.boolean(),
+  connection: z
+    .object({
+      id: z.string(),
+      syncedAt: z.string().nullable(),
+      problems: z.array(z.object({ folder: z.string(), reason: z.string() })),
+    })
+    .optional(),
   origin: z
     .object({
       url: z.string(),
@@ -688,6 +697,7 @@ function Detail({ name }: { name: string }) {
   };
   const skipped = updateSkipped ?? importSkipped;
   const data = detail.data;
+  const admin = useContext(Account)?.session.workspace?.role === "admin";
   const loaded = !!data;
   useEffect(() => {
     if (loaded) refresh?.();
@@ -738,27 +748,67 @@ function Detail({ name }: { name: string }) {
                   rel="noreferrer"
                 >
                   <GitHubMark />
+                  {data.connection ? "Synced from " : "Imported from "}
                   {[data.origin.repo, data.origin.folder]
                     .filter(Boolean)
                     .join("/")}{" "}
-                  {data.origin.version?.replace(/^v?/, "v")}
+                  {data.origin.version &&
+                    " · " + data.origin.version.replace(/^v?/, "v")}{" "}
+                  {data.connection?.syncedAt &&
+                    " · " + ago(data.connection.syncedAt)}{" "}
+                  {data.connection?.problems.length
+                    ? " · " +
+                      data.connection.problems.length +
+                      " skill" +
+                      (data.connection.problems.length === 1 ? "" : "s") +
+                      " not synced"
+                    : ""}
                 </a>
               )}
-              <p className="text-label text-ink-faint">
-                {data.skills.length}{" "}
-                {data.skills.length === 1 ? "skill" : "skills"}
-                {!data.on &&
-                  " · Off for my agents" +
-                    (data.sharedBy
-                      ? " · " + data.sharedBy + " shared this with you"
-                      : "")}
-              </p>
+              {(!data.connection || !data.on) && (
+                <p className="text-label text-ink-faint">
+                  {data.skills.length}{" "}
+                  {data.skills.length === 1 ? "skill" : "skills"}
+                  {!data.on &&
+                    " · Off for my agents" +
+                      (data.sharedBy
+                        ? " · " + data.sharedBy + " shared this with you"
+                        : "")}
+                </p>
+              )}
             </div>
             {editable && (
               <>
-                <Button disabled={action.busy} onClick={() => setDialog("add")}>
-                  Add skills
-                </Button>
+                {!data.connection && (
+                  <Button
+                    disabled={action.busy}
+                    onClick={() => setDialog("add")}
+                  >
+                    Add skills
+                  </Button>
+                )}
+                {data.connection && admin && (
+                  <Button
+                    disabled={action.busy}
+                    onClick={() =>
+                      action.run(async () => {
+                        await request(
+                          "github/repos/" + data.connection!.id + "/sync",
+                          z.unknown(),
+                          "POST",
+                        );
+                        detail.setData(await request(path, stack));
+                      })
+                    }
+                  >
+                    Sync now
+                  </Button>
+                )}
+                {!data.connection && data.origin && (
+                  <Button onClick={() => setDialog("update")}>
+                    Check for updates
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   disabled={!access.data}
@@ -768,8 +818,7 @@ function Detail({ name }: { name: string }) {
                 </Button>
               </>
             )}
-            {((editable && data.origin) ||
-              (access.data?.canDelete ?? data.canDelete)) && (
+            {!data.connection && (access.data?.canDelete ?? data.canDelete) && (
               <Menu>
                 <MenuTrigger asChild>
                   <IconButton aria-label="More">
@@ -777,11 +826,6 @@ function Detail({ name }: { name: string }) {
                   </IconButton>
                 </MenuTrigger>
                 <MenuContent>
-                  {editable && data.origin && (
-                    <MenuItem onSelect={() => setDialog("update")}>
-                      Check for updates
-                    </MenuItem>
-                  )}
                   {(access.data?.canDelete ?? data.canDelete) && (
                     <MenuItem danger onSelect={() => setDialog("delete")}>
                       Delete stack
@@ -797,81 +841,133 @@ function Detail({ name }: { name: string }) {
               {action.error}
             </p>
           )}
-          <Card>
-            {data.skills.length ? (
-              <Table
-                className={data.on ? "table-fixed" : "table-fixed opacity-60"}
-              >
-                <colgroup>
-                  <col className="w-56 max-lg:w-44" />
-                  <col />
-                  <col className="w-20" />
-                  {editable && <col className="w-14" />}
-                </colgroup>
-                <thead>
-                  <TableHeaderRow>
-                    {["Name", "Description", "Version"].map((label) => (
-                      <TableHead key={label}>{label}</TableHead>
-                    ))}
-                    {editable && <TableHead aria-label="Skill actions" />}
-                  </TableHeaderRow>
-                </thead>
-                <tbody>
-                  {data.skills.map((s) => (
-                    <TableRow
-                      className="hover:bg-sub cursor-pointer"
-                      key={s.name}
-                      onClick={() => navigate("/skills/" + s.name)}
+          <div
+            className={
+              data.connection
+                ? "grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]"
+                : undefined
+            }
+          >
+            <div>
+              <Card>
+                {data.skills.length ? (
+                  <Table
+                    className={
+                      data.on ? "table-fixed" : "table-fixed opacity-60"
+                    }
+                  >
+                    <colgroup>
+                      <col className="w-56 max-lg:w-44" />
+                      <col />
+                      <col className="w-20" />
+                      {editable && !data.connection && <col className="w-14" />}
+                    </colgroup>
+                    <thead>
+                      <TableHeaderRow>
+                        {["Name", "Description", "Version"].map((label) => (
+                          <TableHead key={label}>{label}</TableHead>
+                        ))}
+                        {editable && !data.connection && (
+                          <TableHead aria-label="Skill actions" />
+                        )}
+                      </TableHeaderRow>
+                    </thead>
+                    <tbody>
+                      {data.skills.map((s) => (
+                        <TableRow
+                          className="hover:bg-sub cursor-pointer"
+                          key={s.name}
+                          onClick={() => navigate("/skills/" + s.name)}
+                        >
+                          <TableCell className="truncate">
+                            <Link
+                              className="font-mono"
+                              to={"/skills/" + s.name}
+                            >
+                              {s.name}{" "}
+                              {data.connection && (
+                                <GitHubMark className="text-ink-faint size-3" />
+                              )}
+                            </Link>
+                          </TableCell>
+                          <TableCell className="truncate">
+                            {s.description}
+                          </TableCell>
+                          <TableCell>v{s.version}</TableCell>
+                          {editable && !data.connection && (
+                            <TableCell onClick={(e) => e.stopPropagation()}>
+                              <Menu>
+                                <MenuTrigger asChild>
+                                  <IconButton
+                                    disabled={action.busy}
+                                    aria-label={"Actions for " + s.name}
+                                  >
+                                    <Ellipsis />
+                                  </IconButton>
+                                </MenuTrigger>
+                                <MenuContent>
+                                  <MenuItem
+                                    danger
+                                    onSelect={() =>
+                                      void action.run(() =>
+                                        saveSkills(
+                                          data.skills
+                                            .filter(
+                                              (skill) => skill.name !== s.name,
+                                            )
+                                            .map((skill) => skill.name),
+                                        ),
+                                      )
+                                    }
+                                  >
+                                    Remove from stack
+                                  </MenuItem>
+                                </MenuContent>
+                              </Menu>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      ))}
+                    </tbody>
+                  </Table>
+                ) : (
+                  <p className="p-4">No skills in this stack yet.</p>
+                )}
+              </Card>
+              {data.connection?.problems.map((p) => (
+                <div
+                  key={p.folder}
+                  className="text-ink-faint bg-sub rounded-row mt-2 grid grid-cols-[14rem_1fr] items-center px-3 py-2"
+                >
+                  <span className="font-mono">{p.folder}</span>
+                  <span>Not synced: {p.reason}</span>
+                </div>
+              ))}
+              {data.connection && data.origin && (
+                <p className="text-caption text-ink-faint mt-3">
+                  Edited in GitHub. <a href={data.origin.url}>Open repo</a>
+                </p>
+              )}
+            </div>
+            {data.connection && access.data && (
+              <aside className="grid gap-2">
+                <h2 className="text-label text-ink-faint">Shared with</h2>
+                {access.data.grants.length ? (
+                  access.data.grants.map((g) => (
+                    <p
+                      key={g.kind + g.id}
+                      className="flex justify-between gap-2"
                     >
-                      <TableCell className="truncate">
-                        <Link className="font-mono" to={"/skills/" + s.name}>
-                          {s.name}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="truncate">
-                        {s.description}
-                      </TableCell>
-                      <TableCell>v{s.version}</TableCell>
-                      {editable && (
-                        <TableCell onClick={(e) => e.stopPropagation()}>
-                          <Menu>
-                            <MenuTrigger asChild>
-                              <IconButton
-                                disabled={action.busy}
-                                aria-label={"Actions for " + s.name}
-                              >
-                                <Ellipsis />
-                              </IconButton>
-                            </MenuTrigger>
-                            <MenuContent>
-                              <MenuItem
-                                danger
-                                onSelect={() =>
-                                  void action.run(() =>
-                                    saveSkills(
-                                      data.skills
-                                        .filter(
-                                          (skill) => skill.name !== s.name,
-                                        )
-                                        .map((skill) => skill.name),
-                                    ),
-                                  )
-                                }
-                              >
-                                Remove from stack
-                              </MenuItem>
-                            </MenuContent>
-                          </Menu>
-                        </TableCell>
-                      )}
-                    </TableRow>
-                  ))}
-                </tbody>
-              </Table>
-            ) : (
-              <p className="p-4">No skills in this stack yet.</p>
+                      {grantName(g)}{" "}
+                      <span className="text-ink-faint">Can use</span>
+                    </p>
+                  ))
+                ) : (
+                  <p>Only the owner</p>
+                )}
+              </aside>
             )}
-          </Card>
+          </div>
           {dialog === "update" && (
             <UpdateStack
               path={path + "/update-from-origin"}
@@ -895,6 +991,7 @@ function Detail({ name }: { name: string }) {
           )}
           {dialog === "share" && access.data && (
             <Share
+              useOnly={!!data.connection}
               resource="stacks"
               onAccessLost={refresh}
               name={name}

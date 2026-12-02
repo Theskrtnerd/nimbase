@@ -22,10 +22,13 @@ Where the product and the infrastructure stand.
 - A stack imported from GitHub remembers its source and version.
 - An editor can check for updates. Updating never deletes a skill or replaces one edited in Nimbase unless asked.
 - Workspace admins connect repositories through a GitHub App installation.
-- Skills from the default branch are shared with the workspace and edited in GitHub.
-- A push imports changed folders as versions and removes folders that disappeared.
+- A plugin or folder becomes one stack. A marketplace gives each picked plugin its own stack. A single skill stays loose.
+- The admin chooses who can use each stack or loose skill. Stack members reach people through the stack.
+- Connected stacks and skills are edited in GitHub. Stack sharing stays editable in Nimbase.
+- Older connections keep sharing loose skills until an admin converts them. Converted stacks start on.
+- Pushes and manual syncs follow the default branch, adding new members, versioning changed skills and removing missing folders. Skipped folders record a reason on their stack.
 - A failed or partial scan changes nothing. A broken `SKILL.md` skips that folder.
-- Disconnecting keeps the imported skills and makes them editable in Nimbase.
+- Disconnecting keeps the skills and stacks as editable copies without a repo source.
 
 ## Onboarding
 

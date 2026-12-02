@@ -92,7 +92,7 @@ function permissionPolicy(
   )!;
   const stacks = sql`from ${stackSkill} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${stack.workspaceId}=${a.workspaceId} and (${admin} or ${stack.createdBy}=${a.userId} or exists(select 1 from ${stackGrant} where ${stackGrant.stackId}=${stack.id} and ${matching(stackGrant, a.userId)}))`;
   const enabled = stackStatus(a).on;
-  const reachesAgents = sql<boolean>`(${owner} or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant, a.userId)}) or exists(select 1 ${stacks} and ${enabled}))`;
+  const reachesAgents = sql<boolean>`((${owner} and not exists(select 1 from ${stackSkill} join ${stack} on ${stack.id}=${stackSkill.stackId} where ${stackSkill.skillId}=${skill.id} and ${stack.repoId} is not null)) or exists(select 1 from ${skillGrant} where ${skillGrant.skillId}=${skill.id} and ${matching(skillGrant, a.userId)}) or exists(select 1 ${stacks} and ${enabled}))`;
   return {
     reachesAgents,
     offStack: sql<
@@ -415,6 +415,7 @@ export async function saveSkill(
     treeSha: string;
     commitSha: string;
     commitUrl: string;
+    grants?: { kind: "workspace" | "user" | "team"; subjectId: string }[];
     commitAuthor: string;
   },
 ) {
@@ -457,13 +458,19 @@ export async function saveSkill(
         .onConflictDoNothing()
         .returning();
       skillId = created?.id;
-      if (skillId && origin)
-        await tx.insert(skillGrant).values({
-          skillId,
-          kind: "workspace",
-          subjectId: a.workspaceId,
-          level: "use",
-        });
+      if (created && origin) {
+        const grants = origin.grants ?? [
+          { kind: "workspace" as const, subjectId: a.workspaceId },
+        ];
+        if (grants.length)
+          await tx.insert(skillGrant).values(
+            grants.map((g) => ({
+              ...g,
+              skillId: created.id,
+              level: "use" as const,
+            })),
+          );
+      }
     }
     if (!skillId) {
       if (change.kind === "files" && change.createOnly)
@@ -477,7 +484,10 @@ export async function saveSkill(
         throw new SkillError(409, "The team's copy changed.");
       if (!existing) throw new SkillError(404, "Skill not found.");
       if (!origin) await requireLocal(tx, existing.id);
-      else if (existing.repoId !== origin.repoId)
+      else if (
+        existing.repoId !== origin.repoId ||
+        (origin.grants && existing.folder !== origin.folder)
+      )
         throw new SkillError(409, "A skill with this name already exists.");
       else
         await tx

@@ -24,6 +24,7 @@ export function grantName(g: Grant) {
   return g.kind === "workspace" ? "Everyone at " + g.name : g.name;
 }
 export function Share({
+  useOnly = false,
   resource = "skills",
   onAccessLost,
   name,
@@ -31,6 +32,7 @@ export function Share({
   update,
   close,
 }: {
+  useOnly?: boolean;
   resource?: "skills" | "stacks";
   onAccessLost?: () => void;
   name: string;
@@ -41,43 +43,7 @@ export function Share({
   const [copied, setCopied] = useState(false);
   const navigate = useNavigate();
   const workspace = useContext(Account)!.session.workspace!;
-  const members = useResource("people", people);
-  const groups = useResource("teams", teams);
-  const [query, search] = useState("");
   const action = useAction();
-  const subjects: Omit<Grant, "level">[] = [
-    {
-      id: workspace.id,
-      kind: "workspace",
-      name: workspace.name,
-      detail: "Workspace",
-    },
-    ...(members.data ?? []).flatMap((p) =>
-      p.id
-        ? [{ id: p.id, kind: "user" as const, name: p.name, detail: p.email }]
-        : [],
-    ),
-    ...(groups.data ?? []).map((t) => ({
-      id: t.id,
-      kind: "team" as const,
-      name: t.name,
-      detail: "Team",
-    })),
-  ];
-  const matches = subjects
-    .filter(
-      (s) =>
-        !access.grants.some((g) => g.id === s.id && g.kind === s.kind) &&
-        (
-          (s.kind === "workspace" ? "Everyone at " : "") +
-          s.name +
-          " " +
-          s.detail
-        )
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
-    )
-    .slice(0, 6);
   function save(grants: Grant[]) {
     return action.run(async () => {
       const next = await request(
@@ -95,10 +61,9 @@ export function Share({
       }
       update(next);
       if (!next.canChangeAccess) close();
-      search("");
     });
   }
-  const error = action.error || members.error || groups.error;
+  const error = action.error;
   return (
     <Dialog
       open
@@ -107,31 +72,12 @@ export function Share({
       }}
     >
       <DialogContent title={"Share " + name}>
-        <Input
-          placeholder="Add a person or team"
-          aria-label="Add a person or team"
-          value={query}
-          onChange={(e) => search(e.target.value)}
+        <SubjectPicker
+          grants={access.grants}
+          busy={action.busy}
+          includeWorkspace
+          add={(g) => save([...access.grants, g])}
         />
-        {query.trim() && (
-          <div className="grid">
-            {members.data && groups.data && !matches.length && (
-              <p className="text-ink-faint">No people or teams found.</p>
-            )}
-            {matches.map((s) => (
-              <Button
-                disabled={action.busy}
-                variant="bare"
-                className="justify-start"
-                key={s.kind + s.id}
-                onClick={() => save([...access.grants, { ...s, level: "use" }])}
-              >
-                {s.kind === "workspace" ? "Everyone at " : ""}
-                {s.name}
-              </Button>
-            ))}
-          </div>
-        )}
         <div className="-mx-2 max-h-64 overflow-auto">
           {access.grants.map((g) => (
             <ListRow
@@ -144,7 +90,10 @@ export function Share({
                     Can {g.level}
                   </MenuTrigger>
                   <MenuContent align="end">
-                    {(["use", "edit"] as const).map((level) => (
+                    {(useOnly
+                      ? (["use"] as const)
+                      : (["use", "edit"] as const)
+                    ).map((level) => (
                       <MenuCheckboxItem
                         key={level}
                         checked={g.level === level}
@@ -242,5 +191,93 @@ export function Share({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function SubjectPicker({
+  grants,
+  add,
+  busy = false,
+  includeWorkspace = false,
+}: {
+  grants: Grant[];
+  add: (g: Grant) => void;
+  busy?: boolean;
+  includeWorkspace?: boolean;
+}) {
+  const workspace = useContext(Account)!.session.workspace!;
+  const members = useResource("people", people);
+  const groups = useResource("teams", teams);
+  const [query, search] = useState("");
+
+  const subjects: Omit<Grant, "level">[] = [
+    {
+      id: workspace.id,
+      kind: "workspace",
+      name: workspace.name,
+      detail: "Workspace",
+    },
+    ...(members.data ?? []).flatMap((p) =>
+      p.id
+        ? [{ id: p.id, kind: "user" as const, name: p.name, detail: p.email }]
+        : [],
+    ),
+    ...(groups.data ?? []).map((t) => ({
+      id: t.id,
+      kind: "team" as const,
+      name: t.name,
+      detail: "Team",
+    })),
+  ];
+  const matches = subjects
+    .filter(
+      (s) =>
+        (includeWorkspace || s.kind !== "workspace") &&
+        !grants.some((g) => g.id === s.id && g.kind === s.kind) &&
+        (
+          (s.kind === "workspace" ? "Everyone at " : "") +
+          s.name +
+          " " +
+          s.detail
+        )
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .slice(0, 6);
+  return (
+    <>
+      {" "}
+      <Input
+        placeholder="Add a person or team"
+        aria-label="Add a person or team"
+        value={query}
+        onChange={(e) => search(e.target.value)}
+      />
+      {query.trim() && (
+        <div className="grid">
+          {members.data && groups.data && !matches.length && (
+            <p className="text-ink-faint">No people or teams found.</p>
+          )}
+          {matches.map((s) => (
+            <Button
+              disabled={busy}
+              variant="bare"
+              className="justify-start"
+              key={s.kind + s.id}
+              onClick={() => {
+                add({ ...s, level: "use" });
+                search("");
+              }}
+            >
+              {s.kind === "workspace" ? "Everyone at " : ""}
+              {s.name}
+            </Button>
+          ))}
+        </div>
+      )}
+      {(members.error || groups.error) && (
+        <p role="alert">{members.error || groups.error}</p>
+      )}
+    </>
   );
 }

@@ -883,6 +883,7 @@ test("shows skipped folders and confirms the connected skill count", async () =>
     fullName: "vale/library",
     skillCount: 1,
     syncedAt: null,
+    stacks: [{ name: "bundle", skillCount: 1, audience: "Design team" }],
     problems: [
       { folder: "draft", reason: "Start SKILL.md with YAML front matter." },
     ],
@@ -893,6 +894,10 @@ test("shows skipped folders and confirms the connected skill count", async () =>
       { account: "vale", installationId: "account", repos: [repo] },
     ],
   });
+  expect(
+    (await screen.findByRole("link", { name: "bundle" })).getAttribute("href"),
+  ).toBe("/stacks/bundle");
+  expect(screen.getByText("Design team")).toBeTruthy();
   expect(await screen.findByText("1 folder skipped")).toBeTruthy();
   expect(screen.getByText(repo.problems[0].reason)).toBeTruthy();
   await user.click(await button("Disconnect"));
@@ -1045,10 +1050,7 @@ test("selects available upstream changes and leaves local edits and removals unc
     },
   });
   async function check() {
-    await user.click(await button("More"));
-    await user.click(
-      await screen.findByRole("menuitem", { name: "Check for updates" }),
-    );
+    await user.click(await button("Check for updates"));
   }
   await check();
   await button("Update (2)");
@@ -1118,4 +1120,121 @@ test("dims a skill available through an off stack", async () => {
   });
   const cell = await screen.findByRole("cell", { name: "In bundle · off" });
   expect(cell.closest("tr")?.classList.contains("opacity-60")).toBe(true);
+});
+test.each(["Plugin", "Folder of skills", "Marketplace"])(
+  "previews and confirms a %s connection",
+  async (kind) => {
+    const groups = (
+      kind === "Marketplace" ? ["first", "second", "third"] : ["bundle"]
+    ).map((name) => ({
+      name,
+      folder: kind === "Marketplace" ? name : "",
+      description: "Review changes",
+      folders: ["notes"],
+      version: "2.1.0",
+    }));
+    const { user, fetch } = open("/integrations", {
+      session: { ...session, githubEnabled: true },
+      "github/repos": [
+        {
+          installationId: "7",
+          account: "vale",
+          repos: [
+            {
+              id: null,
+              repoId: "12",
+              fullName: "vale/notes",
+              skillCount: 0,
+              syncedAt: null,
+              problems: [],
+            },
+          ],
+        },
+      ],
+      "POST github/repos/preview": { kind, groups, sha: "head" },
+      "POST github/repos": {},
+    });
+    await user.click(await button("Connect"));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(kind)).toBeTruthy();
+    if (kind === "Marketplace") {
+      expect(
+        dialog.getByRole("button", { name: "Connect 3 stacks" }),
+      ).toBeTruthy();
+      await user.click(
+        dialog.getByRole("checkbox", { name: "Connect second" }),
+      );
+      expect(
+        dialog
+          .getByRole("combobox", { name: "Who gets it for second" })
+          .hasAttribute("disabled"),
+      ).toBe(true);
+      await user.click(
+        dialog.getByRole("button", { name: "Connect 2 stacks" }),
+      );
+    } else {
+      await user.clear(dialog.getByRole("textbox", { name: "Stack name" }));
+      await user.type(
+        dialog.getByRole("textbox", { name: "Stack name" }),
+        "chosen",
+      );
+      await user.selectOptions(dialog.getByRole("combobox"), "specific");
+      await user.type(
+        dialog.getByRole("textbox", { name: "Add a person or team" }),
+        "Ash",
+      );
+      await user.click(await dialog.findByRole("button", { name: "Ash Vale" }));
+      await user.click(dialog.getByRole("button", { name: "Connect" }));
+    }
+    const call = fetch.mock.calls.find(
+      ([url, opts]) => url === "/api/github/repos" && opts.method === "POST",
+    );
+    expect(JSON.parse(String(call?.[1].body)).choices).toEqual(
+      kind === "Marketplace"
+        ? ["first", "third"].map((name) => ({ name, folder: name, grants: [] }))
+        : [
+            {
+              name: "chosen",
+              folder: "",
+              grants: [{ kind: "user", subjectId: "b" }],
+            },
+          ],
+    );
+  },
+);
+test("shows the connected stack source, skipped folder and read-only membership", async () => {
+  open("/stacks/bundle", {
+    "stacks/bundle": {
+      ...bundle,
+      skills: [detail],
+      origin: {
+        url: "https://github.com/vale/notes",
+        repo: "vale/notes",
+        folder: "",
+        sha: "head",
+        version: "2.1.0",
+      },
+      connection: {
+        id: "repo",
+        syncedAt: null,
+        problems: [{ folder: "draft", reason: "240 files. The limit is 200." }],
+      },
+    },
+    "stacks/bundle/access": permission,
+  });
+  expect(
+    await screen.findByRole("link", { name: /Synced from vale\/notes/ }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Not synced: 240 files. The limit is 200."),
+  ).toBeTruthy();
+  await button("Sync now");
+  await button("Share");
+  for (const name of [
+    "Add skills",
+    "Actions for review",
+    "More",
+    "Check for updates",
+  ])
+    expect(screen.queryByRole("button", { name })).toBeNull();
 });

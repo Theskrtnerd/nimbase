@@ -6,7 +6,6 @@ Nimbase is where a team keeps its agent skills, grouped into stacks, for every a
 
 ## Next
 
-- Make a connected repo's plugins and folders into stacks, and choose who gets each one.
 - Share a whole stack by link, to view and import.
 - Track skill usage: which skills ran, for whom, in which agent, and which nobody uses.
 
