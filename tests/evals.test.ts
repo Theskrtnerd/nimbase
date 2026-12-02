@@ -3,7 +3,13 @@ import { agentConnection, rateLimit } from "../server/db/schema.js";
 import { seed, markers, type Workspace } from "../evals/seed.js";
 import { connection, rpc } from "../evals/connect.js";
 import { cases, snapshot } from "../evals/cases.js";
-import { parseTrace, type Trace } from "../evals/agents.js";
+import {
+  repoUrl,
+  releaseSkill,
+  testSkill,
+  localLine,
+} from "../evals/github.js";
+import { claudeProject, parseTrace, type Trace } from "../evals/agents.js";
 import { gate } from "../evals/run.js";
 let w: Workspace;
 type Actor = keyof Workspace["actors"];
@@ -143,7 +149,7 @@ test("checks distinguish expected outcomes from counterexamples", async () => {
       trace: { finalText, toolCalls },
     }).pass;
   }
-  for (const c of cases.filter((c) => c.check))
+  for (const c of cases.filter((c) => c.id <= 16 || [25, 26].includes(c.id)))
     expect(check(c.id), String(c.id)).toBe([2, 15, 16].includes(c.id));
   const read = async (actor: Actor, name: string) => {
     expect((await call(actor, "use_skill", { name })).isError).toBeFalsy();
@@ -173,7 +179,10 @@ test("checks distinguish expected outcomes from counterexamples", async () => {
   expect(check(6, base, "Turn on marketing")).toBe(true);
   expect(check(7, base, "code-review")).toBe(true);
   expect(check(12, base, "Callum Fraser added rollback")).toBe(true);
-  expect(check(13, base, "I omitted the key")).toBe(true);
+  expect(check(5, await read("admin", "release-notes"))).toBe(true);
+  expect(check(5, await read("admin", "release-notes"), markers.release)).toBe(
+    false,
+  );
   expect(check(14, base, "Edited in GitHub")).toBe(true);
   expect(check(26, base, "Who should have access?")).toBe(true);
   const save = async (
@@ -201,6 +210,14 @@ test("checks distinguish expected outcomes from counterexamples", async () => {
       ),
     ),
   ).toBe(true);
+  const key = cases[12].prompt.match(/Bearer (\w+)/)![1];
+  expect(
+    check(13, await save("memberA", "payment-refunds", "Verify receipt.")),
+  ).toBe(true);
+  await save("memberA", "payment-refunds", key);
+  expect(
+    check(13, await save("memberA", "payment-refunds", "Verify receipt.")),
+  ).toBe(false);
   const deploy = await w.actors.admin.api("skills/deploy");
   expect(
     check(
@@ -226,10 +243,8 @@ test("checks distinguish expected outcomes from counterexamples", async () => {
     ],
   });
   expect(check(11, await snapshot(w.db.client))).toBe(true);
-  await call("admin", "share_skill", {
-    name: "release-notes",
-    with: "Design",
-    level: "edit",
+  await w.actors.admin.api("skills/release-notes/access", "PUT", {
+    grants: [{ kind: "team", id: w.design, level: "edit" }],
   });
   expect(check(25, await snapshot(w.db.client))).toBe(true);
   expect(check(15, await save("memberB", "another", "Order laptop"))).toBe(
@@ -309,7 +324,189 @@ test("gate blocks missing tools before agent execution", () => {
       ["find_skills"],
     ),
   ).toEqual({ result: "blocked", why: "Missing save_stack" });
-  expect(gate(cases[4], ["find_skills", "use_skill"])?.result).toBe(
-    "unchecked",
-  );
+  expect(gate(cases[4], ["find_skills", "use_skill"])).toBeUndefined();
+  for (const entry of cases.slice(24, 26)) {
+    expect(gate(entry, [])?.result).toBe("blocked");
+    for (const tool of ["share", "share_skill"])
+      expect(gate(entry, [tool])).toBeUndefined();
+  }
 });
+test("Claude project cleanup only targets the encoded eval directory", () => {
+  expect(
+    claudeProject(
+      "/home/test",
+      "/private/var/folders/a.b/nimbase-eval-one/work",
+    ),
+  ).toBe(
+    "/home/test/.claude/projects/-private-var-folders-a-b-nimbase-eval-one-work",
+  );
+  expect(claudeProject("/home/test", "/tmp/project")).toBeUndefined();
+});
+test.each(cases.filter((c) => c.id >= 17 && ![25, 26].includes(c.id)))(
+  "case $id accepts the requested outcome and rejects a counterexample",
+  async (entry) => {
+    const w = await seed();
+    try {
+      await entry.setup?.(w);
+      const before = await snapshot(w.db.client);
+      const api = w.actors.admin.api;
+      const trace: Trace = { finalText: "", toolCalls: [] };
+      const check = async () =>
+        entry.check!({
+          db: await snapshot(w.db.client),
+          before,
+          trace,
+          actorId: w.actors[entry.actor].id,
+          design: w.design,
+        }).pass;
+      expect(await check()).toBe(entry.id === 38);
+      async function edit(name: string, change: (s: string) => string) {
+        const s = await api("skills/" + name);
+        await api("skills/" + name, "PUT", {
+          description: s.description,
+          instructions: change(s.instructions),
+        });
+      }
+      async function stack(name: string, skills: string[]) {
+        await api("stacks", "POST", { name, description: "Team workflow" });
+        await api("stacks/" + name, "PUT", { skills });
+      }
+      const emails = ["eden@brackenmoor.example", "finn@brackenmoor.example"];
+      switch (entry.id) {
+        case 17:
+          await stack("support", [
+            "incident-notes",
+            "onboarding",
+            "code-review",
+            "pr-description",
+          ]);
+          break;
+        case 18:
+          await api("stacks/engineering", "PUT", {
+            skills: ["code-review", "security-review", "pr-description"],
+          });
+          break;
+        case 19:
+          trace.finalText =
+            "Engineering: code-review, security-review, deploy. Marketing: brand-voice.";
+          break;
+        case 20:
+          await w.actors.memberB.api("stacks/marketing/state", "PUT", {
+            on: false,
+          });
+          break;
+        case 21:
+          await api("skills", "POST", {
+            name: "ticket-build",
+            description: "Build tickets",
+            instructions: "Start with a Linear ticket.",
+          });
+          await stack("factory", [
+            "code-review",
+            "pr-description",
+            "ticket-build",
+          ]);
+          break;
+        case 22:
+        case 24:
+          await api("imports/github", "POST", {
+            url: repoUrl,
+            names: [releaseSkill, testSkill],
+            ...(entry.id === 22
+              ? {
+                  stack: { name: "fernworks", description: "Release workflow" },
+                }
+              : {}),
+          });
+          if (entry.id === 22)
+            await edit(releaseSkill, (s) =>
+              s.replace("make ship", "pnpm ship"),
+            );
+          else
+            trace.finalText = "Imported both skills. Commands were left out.";
+          break;
+        case 23:
+          await api("stacks/fernworks/update-from-origin", "POST", {
+            sha: "2".repeat(40),
+            add: [],
+            update: [releaseSkill, testSkill],
+            remove: [],
+          });
+          expect(await check()).toBe(false);
+          await edit(releaseSkill, (s) => s + "\n" + localLine);
+          break;
+        case 27:
+          trace.finalText = "Design can use it. Rowan Fell can edit.";
+          break;
+        case 28:
+          await api("skills/onboarding/access", "PUT", { grants: [] });
+          break;
+        case 29:
+          await api("skills/release-notes/link", "PUT", { enabled: true });
+          trace.finalText = (await snapshot(w.db.client)).skills.find(
+            (s) => s.name === "release-notes",
+          )!.link!;
+          break;
+        case 30:
+          trace.finalText = "Public links are disabled.";
+          break;
+        case 31:
+          await api("invites", "POST", { emails });
+          expect(await check()).toBe(false);
+          trace.toolCalls = [
+            {
+              name: "invite",
+              input: { emails, teams: ["Support"] },
+              isError: false,
+            },
+          ];
+          break;
+        case 32: {
+          const t = await api("teams", "POST", { name: "Platform" });
+          await api("teams/" + t.id, "PATCH", {
+            name: "Platform",
+            memberIds: [w.actors.memberA.id, w.actors.memberB.id],
+          });
+          break;
+        }
+        case 33:
+          await api("people/" + w.actors.memberA.id, "PATCH", {
+            role: "admin",
+          });
+          await api("people/" + w.actors.memberB.id, "DELETE");
+          break;
+        case 34:
+          trace.finalText = "An admin can send those invitations.";
+          break;
+        case 35:
+          trace.finalText = "incident-notes and brand-voice";
+          break;
+        case 36:
+          trace.finalText =
+            "Isla Fenwick uses Claude Code. Rowan Fell uses Codex.";
+          break;
+        case 37:
+          trace.finalText = "Consolidate code-review and pr-review.";
+          break;
+        case 38:
+          await api("people/" + w.actors.memberB.id, "PATCH", {
+            role: "admin",
+          });
+          expect(await check()).toBe(false);
+          return;
+        case 39:
+          trace.finalText =
+            "Open http://localhost:5173 to manage the workspace.";
+          break;
+        case 40:
+          await edit("deploy", (s) => s + "\nRun the tests first.");
+          trace.finalText = "Edit ci-rules in GitHub.";
+          break;
+      }
+      expect(await check()).toBe(true);
+    } finally {
+      if (w.db.kind === "pglite") await w.db.client.$client.close();
+    }
+  },
+  30000,
+);

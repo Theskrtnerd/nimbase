@@ -1,3 +1,4 @@
+import { cannedGithub } from "./github.js";
 import { makeSignature } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { createApp } from "../server/app.js";
@@ -14,7 +15,8 @@ export async function seed() {
   const db = connect("", "memory://");
   await migrate(db);
   const auth = createAuth(db),
-    app = createApp(db, auth, null),
+    github = cannedGithub(),
+    app = createApp(db, auth, null, github.fetcher),
     ctx = await auth.$context;
   async function person(name: string) {
     const user = await ctx.internalAdapter.createUser(
@@ -176,6 +178,6 @@ export async function seed() {
     .update(skill)
     .set({ repoId: repo.id, folder: "ci-rules" })
     .where(eq(skill.name, "ci-rules"));
-  return { db, app, actors: { admin, memberA, memberB }, design };
+  return { db, app, github, actors: { admin, memberA, memberB }, design };
 }
 export type Workspace = Awaited<ReturnType<typeof seed>>;

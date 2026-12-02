@@ -43,4 +43,4 @@ process.on("message", async (trace: Trace) => {
   }
 });
 process.on("disconnect", () => process.exit());
-process.send!({ url: origin + "/mcp", token });
+process.send!({ url: origin + "/mcp", token, prompt: entry.prompt });

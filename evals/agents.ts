@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from "node:child_process";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 export type Agent = "claude" | "codex";
@@ -71,6 +71,12 @@ export function preflight(agent: Agent) {
     );
   }
 }
+export function claudeProject(home: string, directory: string) {
+  const name = directory.replace(/[/.]/g, "-");
+  return name.includes("nimbase-eval-")
+    ? join(home, ".claude/projects", name)
+    : undefined;
+}
 export async function runAgent(
   agent: Agent,
   dir: string,
@@ -79,6 +85,10 @@ export async function runAgent(
   token: string,
   prompt: string,
 ) {
+  const project =
+    agent === "claude"
+      ? claudeProject(homedir(), await realpath(dir))
+      : undefined;
   let args: string[];
   const env = { ...process.env };
   if (agent === "claude")
@@ -182,6 +192,8 @@ export async function runAgent(
         );
       else resolve(stdout);
     });
+  }).finally(async () => {
+    if (project) await rm(project, { recursive: true, force: true });
   });
   return parseTrace(agent, output);
 }

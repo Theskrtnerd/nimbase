@@ -15,7 +15,11 @@ import {
   type Trace,
 } from "./agents.js";
 export function gate(entry: (typeof cases)[number], names: string[]) {
-  const missing = entry.requires.filter((n) => !names.includes(n));
+  const missing = entry.requires.filter((n) =>
+    Array.isArray(n)
+      ? !n.some((tool) => names.includes(tool))
+      : !names.includes(n),
+  );
   if (missing.length)
     return { result: "blocked", why: "Missing " + missing.join(", ") };
   if (!entry.check) return { result: "unchecked", why: "No check defined" };
@@ -46,7 +50,7 @@ async function run(
     result = "error",
     why: string;
   try {
-    const [{ url, token }] = await Promise.race([
+    const [{ url, token, prompt }] = await Promise.race([
       once(child, "message"),
       unexpected,
     ]);
@@ -73,7 +77,7 @@ async function run(
         join(root, "home"),
         url,
         token,
-        entry.prompt,
+        prompt,
       );
       const checked = once(child, "message");
       child.send(trace);
