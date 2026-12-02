@@ -110,9 +110,11 @@ function Previous({
 export function History({
   name,
   edit,
+  branch,
   restored,
 }: {
   name: string;
+  branch?: string;
   edit: boolean;
   restored: (s: z.infer<typeof skillDetail>) => void;
 }) {
@@ -126,7 +128,9 @@ export function History({
     <>
       <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
         <section className="lg:w-100">
-          <h2 className="text-caption text-ink-faint px-2">Versions</h2>
+          <h2 className="text-caption text-ink-faint flex justify-between px-2">
+            Versions{branch && <span>Commits on {branch}</span>}
+          </h2>
           {list.data?.map((v) => (
             <ListRow
               key={v.number}
@@ -138,7 +142,7 @@ export function History({
                   onClick={() => select(v.number)}
                 >
                   v{v.number}
-                  {!v.commitUrl && " · " + v.message}
+                  {(branch || !v.commitUrl) && " · " + v.message}
                 </Button>
               }
               meta={
@@ -150,8 +154,15 @@ export function History({
               }
               trailing={
                 <>
-                  {v.commitUrl && <a href={v.commitUrl}>{v.message}</a>}
+                  {!branch && v.commitUrl && (
+                    <a href={v.commitUrl}>{v.message}</a>
+                  )}
                   {live === v.number && <Tag tone="accent">Live</Tag>}
+                  {branch && v.commitUrl && (
+                    <a className="text-accent font-mono" href={v.commitUrl}>
+                      {v.commitUrl.split("/").at(-1)?.slice(0, 7)}
+                    </a>
+                  )}
                   {edit &&
                     (v.number === live ? live > 1 : selected === v.number) && (
                       <Button

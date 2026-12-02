@@ -280,7 +280,7 @@ export function createApp(
       throw new SkillError(403, "Invalid origin.");
     const uid = c.get("userId") ?? login?.user.id;
     if (!uid && c.req.path === "/api/github/callback")
-      return c.redirect("/settings?github=failed");
+      return c.redirect("/integrations?github=failed");
     if (!uid) return c.json({ message: "Sign in first." }, 401);
     c.set("userId", uid);
     await next();
@@ -394,9 +394,9 @@ export function createApp(
             : "failed";
         });
       })();
-      return c.redirect("/settings?github=" + outcome);
+      return c.redirect("/integrations?github=" + outcome);
     } catch {
-      return c.redirect("/settings?github=failed");
+      return c.redirect("/integrations?github=failed");
     }
   });
   async function repoRows(
@@ -430,9 +430,16 @@ export function createApp(
         id: row?.id ?? null,
         skillCount: counts.find((c) => c.id === row?.id)?.n ?? 0,
         syncedAt: row?.syncedAt ?? null,
-        problems: row?.problems ?? null,
+        ...readSyncReport(row?.problems),
       };
     });
+  }
+  function readSyncReport(value: string | null | undefined) {
+    try {
+      return api.repoSyncReport.parse(JSON.parse(value ?? "null"));
+    } catch {
+      return { problems: [], warnings: [] };
+    }
   }
   app.get("/api/github/repos", async (c) => {
     const member = await db.transaction((tx) =>
@@ -518,7 +525,7 @@ export function createApp(
       id,
       connected: true,
       syncedAt: row.syncedAt,
-      problems: row.problems,
+      ...readSyncReport(row.problems),
       skillCount: total.n,
       ...result,
     });
@@ -1064,7 +1071,13 @@ export function createApp(
             skipped.push(name + ": Skill not found.");
         return c.json(
           preview
-            ? { repo: archive.repo, sha: archive.sha, skills }
+            ? {
+                repo: archive.repo,
+                ref: archive.ref,
+                folder: archive.folder,
+                sha: archive.sha,
+                skills,
+              }
             : { imported, skipped },
         );
       });

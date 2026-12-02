@@ -774,8 +774,8 @@ test("reports invalid links and preserves the address on delivery failure", asyn
   expect(field.value).toBe(person.email);
 });
 
-test("admin can start connecting GitHub from settings", async () => {
-  open("/settings", {
+test("admin can start connecting GitHub from Integrations", async () => {
+  open("/integrations", {
     session: { ...session, githubEnabled: true },
     "github/repos": [],
   });
@@ -788,15 +788,104 @@ test("admin can start connecting GitHub from settings", async () => {
 test("a repository skill links to its source and hides local editing", async () => {
   const source = {
     fullName: "vale/skills",
+    branch: "main",
     folder: "notes",
     url: "https://github.com/vale/skills/tree/main/notes",
   };
   open("/skills/review", { "skills/review": { ...detail, source } });
   expect(
     (
-      await screen.findByRole("link", { name: /From vale\/skills/ })
+      await screen.findByRole("link", { name: /vale\/skills.*notes on main/ })
     ).getAttribute("href"),
   ).toBe(source.url);
   expect(screen.getByRole("link", { name: "Edit on GitHub" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+test.each([
+  { role: "member", githubEnabled: true },
+  { role: "admin", githubEnabled: false },
+])(
+  "restricts Integrations for $role with GitHub enabled $githubEnabled",
+  async ({ role, githubEnabled }) => {
+    const { fetch } = open("/integrations", {
+      session: { ...session, workspace: { ...workspace, role }, githubEnabled },
+    });
+    expect(await screen.findByText("Page not found")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Integrations" })).toBeNull();
+    expect(fetch).not.toHaveBeenCalledWith(
+      "/api/github/repos",
+      expect.anything(),
+    );
+  },
+);
+test("shows skipped folders and confirms the connected skill count", async () => {
+  const repo = {
+    id: "connected",
+    repoId: "1",
+    fullName: "vale/library",
+    skillCount: 1,
+    syncedAt: null,
+    problems: [
+      { folder: "draft", reason: "Start SKILL.md with YAML front matter." },
+    ],
+  };
+  const { user } = open("/integrations", {
+    session: { ...session, githubEnabled: true },
+    "github/repos": [
+      { account: "vale", installationId: "account", repos: [repo] },
+    ],
+  });
+  expect(await screen.findByText("1 folder skipped")).toBeTruthy();
+  expect(screen.getByText(repo.problems[0].reason)).toBeTruthy();
+  await user.click(await button("Disconnect"));
+  expect(
+    await screen.findByText(
+      "Its 1 skill stays in Nimbase and becomes editable here.",
+    ),
+  ).toBeTruthy();
+});
+
+test("links the commit hash beside the live repository version", async () => {
+  const commitUrl = "https://github.com/vale/library/commit/abcdef012345";
+  open("/skills/review/history", {
+    "skills/review": {
+      ...detail,
+      source: {
+        fullName: "vale/library",
+        branch: "main",
+        folder: "review",
+        url: "https://github.com/vale/library/tree/main/review",
+      },
+    },
+    "skills/review/versions": [
+      { ...detail, number: 2, commitUrl, message: "Revise draft" },
+    ],
+  });
+  expect(
+    (await screen.findByRole("link", { name: "abcdef0" })).getAttribute("href"),
+  ).toBe(commitUrl);
+  expect(screen.getByText("Commits on main")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "v2 · Revise draft" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+test("places the editable import's update action with its origin", async () => {
+  open("/skills/review", {
+    "skills/review": {
+      ...detail,
+      access: "edit",
+      origin: {
+        repo: "vale/library",
+        url: "https://github.com/vale/library/tree/main/skills/review",
+        sha: "abcdef012345",
+      },
+    },
+  });
+  expect(await screen.findByText("skills/review at abcdef0")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Update from GitHub" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
 });

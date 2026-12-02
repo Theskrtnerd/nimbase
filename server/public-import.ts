@@ -6,7 +6,7 @@ import { groupSkills } from "./github-sync.js";
 
 export function githubLink(input: string) {
   const match =
-    /^(?:(https:\/\/github\.com\/))?([a-zA-Z0-9-]+\/[\w.-]+)(?:\/(tree|blob)\/([^/?#]+)(?:\/([^?#]*))?)?\/?$/.exec(
+    /^(?:((?:https:\/\/)?github\.com\/))?([a-zA-Z0-9-]+\/[\w.-]+)(?:\/(tree|blob)\/([^/?#]+)(?:\/([^?#]*))?)?\/?$/.exec(
       input.trim(),
     );
   const invalid = () =>
@@ -144,5 +144,5 @@ export async function publicArchive(url: string, fetcher: typeof fetch) {
           .join("/"),
     };
   });
-  return { repo, sha, skills, folder };
+  return { repo, ref, sha, skills, folder };
 }

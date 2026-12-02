@@ -44,7 +44,7 @@ Controls and sidebar rows are 32 px tall. Table rows are 40 px.
 
 The primitives live in `web/components/ui`. Screens compose them; lint rejects raw buttons, inputs and hex colours anywhere else.
 
-Button, IconButton, Input, Textarea, Segmented, ChoiceCard, Tabs, Tag, Menu, Dialog, Card, Table, ListRow, Breadcrumb, CommandBlock, DiffBlock, Sidebar.
+Button, IconButton, Input, Checkbox, GitHubMark, Textarea, Segmented, ChoiceCard, Tabs, Tag, Menu, Dialog, Card, Table, ListRow, Breadcrumb, CommandBlock, DiffBlock, Sidebar.
 
 Run `pnpm dev` and open `/components` to see each one in light and dark.
 

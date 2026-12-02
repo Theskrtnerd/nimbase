@@ -214,6 +214,7 @@ function sourceFields<
         ...fields,
         source: {
           fullName: repoName,
+          branch,
           folder,
           url:
             "https://github.com/" +

@@ -1,5 +1,5 @@
 import googleLogo from "./components/google.svg";
-import githubLogo from "./components/github.png";
+import { GitHubMark } from "./components/ui/github-mark";
 import { createContext, useEffect, useRef, useState } from "react";
 import { useParams, useLocation, useNavigate, Outlet } from "react-router";
 import { z } from "zod";
@@ -191,13 +191,7 @@ export function SessionGate({
                 className="relative"
                 icon={
                   provider === "github" ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute left-3 size-4 bg-current"
-                      style={{
-                        mask: `url(${githubLogo}) center / contain no-repeat`,
-                      }}
-                    />
+                    <GitHubMark className="absolute left-3" />
                   ) : (
                     <img
                       alt=""

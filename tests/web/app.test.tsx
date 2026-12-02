@@ -513,11 +513,14 @@ test("imports selected skills through the New skill menu", async () => {
   const user = await open();
   await user.click(await screen.findByRole("button", { name: "New skill" }));
   await user.click(
-    screen.getByRole("menuitem", { name: "Import from GitHub" }),
+    screen.getByRole("menuitem", { name: "Import from a GitHub link" }),
   );
-  await user.type(screen.getByLabelText("GitHub link"), "fern/library");
+  await user.type(screen.getByLabelText("Public GitHub link"), "fern/library");
   fetch.mockResolvedValueOnce(
     Response.json({
+      repo: "fern/library",
+      ref: "HEAD",
+      folder: "",
       skills: [
         { name: "notes", folder: "notes", description: "Notes" },
         {
@@ -540,7 +543,7 @@ test("imports selected skills through the New skill menu", async () => {
   fetch.mockResolvedValueOnce(
     Response.json({ imported: ["notes"], skipped: [] }),
   );
-  await user.click(screen.getByRole("button", { name: "Import" }));
+  await user.click(screen.getByRole("button", { name: "Import 1 skill" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(fetch).toHaveBeenCalledWith(
     "/api/imports/github",

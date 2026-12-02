@@ -25,9 +25,21 @@ export const listQuery = z.object({
   created: z.literal("me").optional(),
   shared: z.literal("me").optional(),
 });
+export const repoProblems = z.array(
+  z.object({ folder: z.string(), reason: z.string() }),
+);
+export const repoSyncReport = z.object({
+  problems: repoProblems,
+  warnings: z.array(z.string()),
+});
 export const summary = z.object({
   source: z
-    .object({ fullName: z.string(), folder: z.string(), url: z.url() })
+    .object({
+      fullName: z.string(),
+      branch: z.string(),
+      folder: z.string(),
+      url: z.url(),
+    })
     .optional(),
   access: z.enum(["use", "edit"]).optional(),
   createdByMe: z.boolean().optional(),

@@ -61,7 +61,9 @@ export async function syncRepo(
       );
     if (!repo) throw new SkillError(404, "Repository not found.");
     const imported: string[] = [],
-      skipped: string[] = [];
+      skipped: string[] = [],
+      warnings: string[] = [],
+      problems: { folder: string; reason: string }[] = [];
     try {
       const changes: {
         folder: string;
@@ -105,7 +107,9 @@ export async function syncRepo(
             throw new SkillError(400, "Use at most 400 candidate files.");
           const blobs = candidates.filter((e) => {
             if ((e.size ?? 0) <= 1048576) return true;
-            skipped.push(e.path + " exceeds 1 MB.");
+            const warning = e.path + " exceeds 1 MB.";
+            warnings.push(warning);
+            skipped.push(warning);
             return false;
           });
           const files: { path: string; content: string }[] = [];
@@ -118,7 +122,9 @@ export async function syncRepo(
             for (const [j, data] of chunks.entries()) {
               const path = batch[j].path;
               if (!isSkillText(data)) {
-                skipped.push(path + " is not text.");
+                const warning = path + " is not text.";
+                warnings.push(warning);
+                skipped.push(warning);
                 continue;
               }
               if (data.length > 1048576)
@@ -144,6 +150,7 @@ export async function syncRepo(
           changes.push({ folder, files, name, old, treeSha, commit });
         } catch (error) {
           if (!(error instanceof SkillError)) throw error;
+          problems.push({ folder: folder || ".", reason: error.message });
           skipped.push((folder || ".") + ": " + error.message);
         }
       }
@@ -194,6 +201,7 @@ export async function syncRepo(
             imported.push(name);
           } catch (e) {
             if (!(e instanceof SkillError)) throw e;
+            problems.push({ folder: folder || ".", reason: e.message });
             skipped.push((folder || ".") + ": " + e.message);
           }
         }
@@ -209,7 +217,7 @@ export async function syncRepo(
             defaultBranch: branch,
             lastSha: head.sha,
             syncedAt: new Date(),
-            problems: skipped.join("\n") || null,
+            problems: JSON.stringify({ problems, warnings }),
           })
           .where(eq(githubRepo.id, id));
         return true;
@@ -217,12 +225,13 @@ export async function syncRepo(
       if (!applied) continue;
     } catch (error) {
       imported.length = 0;
-      skipped.push(
-        error instanceof Error ? error.message : "GitHub sync failed.",
-      );
+      const warning =
+        error instanceof Error ? error.message : "GitHub sync failed.";
+      warnings.push(warning);
+      skipped.push(warning);
       await db
         .update(githubRepo)
-        .set({ problems: skipped.join("\n") })
+        .set({ problems: JSON.stringify({ problems, warnings }) })
         .where(
           and(
             eq(githubRepo.id, id),

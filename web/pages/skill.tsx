@@ -1,3 +1,5 @@
+import { Tag } from "../components/ui/tag";
+import { GitHubMark } from "../components/ui/github-mark";
 import { History } from "./history";
 import { Tabs, TabsList, TabsPanel, TabsTrigger } from "../components/ui/tabs";
 import { PageHeader } from "../components/page-header";
@@ -60,24 +62,11 @@ function Detail({ name }: { name: string }) {
           <div className="px-6 pt-5">
             <header className="mb-5 flex items-center gap-3">
               <div className="flex-1">
-                <h1 className="text-title font-mono font-semibold">{name}</h1>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-title font-mono font-semibold">{name}</h1>
+                  {data.source && <Tag>Read-only</Tag>}
+                </div>
                 <p>{data.description}</p>
-                {data.source && (
-                  <a
-                    className="text-caption text-ink-faint"
-                    href={data.source.url}
-                  >
-                    From {data.source.fullName}
-                  </a>
-                )}
-                {data.origin && (
-                  <a
-                    className="text-caption text-ink-faint"
-                    href={data.origin.url}
-                  >
-                    Imported from {data.origin.repo} at {data.origin.sha}
-                  </a>
-                )}
                 {message && <p role="status">{message}</p>}
                 {!deleting && action.error && (
                   <p role="alert">{action.error}</p>
@@ -111,24 +100,6 @@ function Detail({ name }: { name: string }) {
                   </IconButton>
                 </MenuTrigger>
                 <MenuContent align="end">
-                  {data.origin && data.access === "edit" && (
-                    <MenuItem
-                      disabled={action.busy}
-                      onSelect={() =>
-                        action.run(async () => {
-                          const result = await request(
-                            "skills/" + name + "/update-from-origin",
-                            z.object({ message: z.string() }),
-                            "POST",
-                          );
-                          setMessage(result.message);
-                          setData(await request("skills/" + name, skillDetail));
-                        })
-                      }
-                    >
-                      Update from GitHub
-                    </MenuItem>
-                  )}
                   <MenuItem asChild>
                     <a download href={"/api/skills/" + name + "/download"}>
                       Download
@@ -157,6 +128,7 @@ function Detail({ name }: { name: string }) {
               <TabsPanel value="History" className="py-5">
                 <History
                   name={name}
+                  branch={data.source?.branch}
                   edit={
                     !data.source &&
                     (access.data?.level ?? data.access) === "edit"
@@ -167,7 +139,58 @@ function Detail({ name }: { name: string }) {
               <TabsPanel value="Files" className="py-5">
                 <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
                   <Files data={data} />
-                  <aside className="lg:w-56">
+                  <aside className="lg:w-72">
+                    {(data.source || data.origin) && (
+                      <section className="mb-6 grid justify-items-start gap-2">
+                        <h2 className="text-caption text-ink-faint">
+                          {data.source ? "Lives in" : "Imported from"}
+                        </h2>
+                        <a
+                          href={data.source?.url ?? data.origin?.url}
+                          className="flex w-full items-center justify-between gap-2"
+                        >
+                          <span className="min-w-0 break-words">
+                            {data.source?.fullName ?? data.origin?.repo}
+                            <span className="text-ink-faint block">
+                              {data.source
+                                ? (data.source.folder || ".") +
+                                  " on " +
+                                  data.source.branch
+                                : data.origin &&
+                                  (decodeURIComponent(
+                                    new URL(data.origin.url).pathname
+                                      .split("/")
+                                      .slice(5)
+                                      .join("/"),
+                                  ) || ".") +
+                                    " at " +
+                                    data.origin.sha.slice(0, 7)}
+                            </span>
+                          </span>
+                          <GitHubMark className="text-ink-faint" />
+                        </a>
+                        {data.origin && data.access === "edit" && (
+                          <Button
+                            disabled={action.busy}
+                            onClick={() =>
+                              action.run(async () => {
+                                const result = await request(
+                                  "skills/" + name + "/update-from-origin",
+                                  z.object({ message: z.string() }),
+                                  "POST",
+                                );
+                                setMessage(result.message);
+                                setData(
+                                  await request("skills/" + name, skillDetail),
+                                );
+                              })
+                            }
+                          >
+                            Update from GitHub
+                          </Button>
+                        )}
+                      </section>
+                    )}
                     <h2 className="text-caption text-ink-faint font-medium">
                       Shared with
                     </h2>

@@ -3,10 +3,13 @@ import { ImportSkill, uploadSkill } from "../components/import-skill";
 import {
   Menu,
   MenuTrigger,
+  MenuSeparator,
   MenuItem,
   MenuContent,
 } from "../components/ui/menu";
-import { useRef } from "react";
+import { Account } from "../session";
+import { GitHubMark } from "../components/ui/github-mark";
+import { useContext, useRef } from "react";
 import type { z } from "zod";
 import { PageHeader } from "../components/page-header";
 import { useState } from "react";
@@ -48,6 +51,7 @@ export function AllSkills({
   const [importing, setImporting] = useState(false),
     [revision, refresh] = useState(0),
     [message, setMessage] = useState("");
+  const session = useContext(Account)?.session;
   const picker = useRef<HTMLInputElement>(null);
   function saved(text: string) {
     setMessage(text);
@@ -73,12 +77,21 @@ export function AllSkills({
                 <MenuItem onSelect={() => setEditing(true)}>
                   Write a skill
                 </MenuItem>
-                <MenuItem onSelect={() => setImporting(true)}>
-                  Import from GitHub
-                </MenuItem>
                 <MenuItem onSelect={() => picker.current?.click()}>
                   Upload a file
                 </MenuItem>
+                <MenuItem onSelect={() => setImporting(true)}>
+                  Import from a GitHub link
+                </MenuItem>
+                {session?.githubEnabled &&
+                  session.workspace?.role === "admin" && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem asChild>
+                        <Link to="/integrations">Connect a GitHub repo</Link>
+                      </MenuItem>
+                    </>
+                  )}
               </MenuContent>
             </Menu>
           )
@@ -124,6 +137,12 @@ export function AllSkills({
                             to={"/skills/" + row.name}
                           >
                             {row.name}
+                            {row.source && (
+                              <GitHubMark
+                                className="text-ink-faint ml-2"
+                                label="Lives in GitHub"
+                              />
+                            )}
                           </Link>
                         </TableCell>
                         <TableCell className="truncate">

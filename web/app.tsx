@@ -10,6 +10,7 @@ import { Consent, ResumeAuthorization } from "./pages/consent";
 import { JoinGate, SessionGate } from "./session";
 
 import { People } from "./pages/people";
+import { Integrations } from "./pages/integrations";
 import { Settings } from "./pages/settings";
 const Skill = lazy(() => import("./pages/skill"));
 const PublicSkill = lazy(async () => ({
@@ -89,6 +90,7 @@ export function App() {
           <Route path="*" element={<PageHeader>Page not found</PageHeader>} />
           <Route path="/shared" element={<AllSkills key="shared" shared />} />
           <Route path="/people" element={<People />} />
+          <Route path="/integrations" element={<Integrations />} />
           <Route path="/settings" element={<Settings />} />
         </Route>
       </Route>

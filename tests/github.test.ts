@@ -4,7 +4,8 @@ import { expect, test } from "vitest";
 import { app, auth, db, person } from "./app.js";
 import { createApp } from "../server/app.js";
 import { env } from "../server/env.js";
-import { membership } from "../server/db/schema.js";
+import { eq } from "drizzle-orm";
+import { githubRepo, membership } from "../server/db/schema.js";
 
 test("GitHub endpoints are unavailable without an app", async () => {
   for (const [path, method] of [
@@ -177,7 +178,7 @@ test("verifies installations, imports and reconciles skills through signed pushe
       (
         await request("callback?setup_action=request&state=" + state)
       ).headers.get("location"),
-    ).toContain("pending");
+    ).toBe("/integrations?github=pending");
     expect((await callback(state + "x")).headers.get("location")).toContain(
       "failed",
     );
@@ -186,7 +187,7 @@ test("verifies installations, imports and reconciles skills through signed pushe
     ).toContain("failed");
     expect(await (await request("repos")).json()).toEqual([]);
     expect((await callback(state)).headers.get("location")).toContain(
-      "connected",
+      "/integrations?github=connected",
     );
     const other = await person("Fern Vale", "fern@vale.example");
     await other.request("workspaces", "POST", { name: "Vale" });
@@ -204,6 +205,13 @@ test("verifies installations, imports and reconciles skills through signed pushe
       ).json();
     const connected = await connect();
     expect(connected.imported).toEqual(["guide", "notes", "draft"]);
+    await db.client
+      .update(githubRepo)
+      .set({ problems: "legacy problem" })
+      .where(eq(githubRepo.id, connected.id));
+    expect(
+      (await (await request("repos")).json())[0].repos[0].problems,
+    ).toEqual([]);
     const skill = async (name: string) =>
       (await owner.request("skills/" + name)).json();
     expect((await skill("guide")).files).toHaveLength(1);
@@ -287,9 +295,16 @@ test("verifies installations, imports and reconciles skills through signed pushe
     const [{ repos }] = await (await request("repos")).json();
     expect((await skill("notes")).version).toBe(2);
     expect((await skill("local")).source).toBeUndefined();
-    expect(repos[0].problems).toContain("z-guide: Duplicate skill name: guide");
-    expect(repos[0].problems).toContain("clash");
-    expect(repos[0].problems).toContain("invalid");
+    expect(repos[0].problems).toContainEqual({
+      folder: "z-guide",
+      reason: "Duplicate skill name: guide",
+    });
+    expect(repos[0].problems).toContainEqual(
+      expect.objectContaining({ folder: "clash" }),
+    );
+    expect(repos[0].problems).toContainEqual(
+      expect.objectContaining({ folder: "invalid" }),
+    );
     await request("repos/" + connected.id, "DELETE");
     expect((await skill("notes")).source).toBeUndefined();
     expect(
@@ -354,7 +369,10 @@ test("verifies installations, imports and reconciles skills through signed pushe
     expect(fetched.some((path) => path.endsWith("/oversized"))).toBe(false);
     expect(
       (await (await request("repos")).json())[0].repos[0].problems,
-    ).toContain("new/large");
+    ).not.toContainEqual(expect.objectContaining({ folder: "new" }));
+    expect(
+      (await (await request("repos")).json())[0].repos[0].warnings,
+    ).toContain("new/large exceeds 1 MB.");
     extra = Array.from({ length: 400 }, (_, i) => ({
       type: "blob",
       path: "new/file" + i,
@@ -366,7 +384,10 @@ test("verifies installations, imports and reconciles skills through signed pushe
     expect(fetched.some((path) => path.endsWith("/candidate"))).toBe(false);
     expect(
       (await (await request("repos")).json())[0].repos[0].problems,
-    ).toContain("400 candidate files");
+    ).toContainEqual({
+      folder: "new",
+      reason: "Use at most 400 candidate files.",
+    });
     extra = [];
     names.new = "renamed";
     revision++;

@@ -14,6 +14,7 @@ import { DiffBlock } from "../components/ui/diff-block";
 import { IconButton } from "../components/ui/icon-button";
 import { ChoiceCard } from "../components/ui/choice-card";
 import { Textarea } from "../components/ui/textarea";
+import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
 import { ListRow } from "../components/ui/list-row";
 import {
@@ -212,6 +213,11 @@ export default function Components() {
             { title: "Stacks", icon: <Layers /> },
           ]}
         />
+      </Section>
+      <Section title="Checkbox">
+        <Checkbox aria-label="Select skill" />
+        <Checkbox aria-label="Selected skill" defaultChecked />
+        <Checkbox aria-label="Unavailable skill" disabled />
       </Section>
       <Section title="Input">
         <Input aria-label="Email" placeholder="Email" />

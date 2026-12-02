@@ -68,7 +68,7 @@ function Skills({ next }: { next: () => void }) {
         {account?.session.githubEnabled &&
           account.session.workspace?.role === "admin" && (
             <Button asChild>
-              <a href="/settings">Connect a repo</a>
+              <a href="/integrations">Connect a repo</a>
             </Button>
           )}
         <span>Ask your agent</span>

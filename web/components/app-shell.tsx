@@ -33,6 +33,7 @@ import {
   Layers,
   LayoutGrid,
   PanelLeft,
+  Plug,
   Settings,
   UserRound,
   UsersRound,
@@ -54,6 +55,7 @@ export const views = [
 ] as const;
 export const workspace = [
   ["/people", "People", Contact],
+  ["/integrations", "Integrations", Plug],
   ["/settings", "Settings", Settings],
 ] as const;
 
@@ -95,19 +97,26 @@ export function AppShell() {
     </IconButton>
   );
   const links = (items: typeof views | typeof workspace) =>
-    items.map(([to, label, Icon]) => (
-      <SidebarItem
-        {...rail(label)}
-        key={to}
-        asChild
-        icon={<Icon />}
-        active={pathname === to}
-      >
-        <NavLink end to={to}>
-          {open && label}
-        </NavLink>
-      </SidebarItem>
-    ));
+    items
+      .filter(
+        ([to]) =>
+          to !== "/integrations" ||
+          (account.session.githubEnabled &&
+            account.session.workspace?.role === "admin"),
+      )
+      .map(([to, label, Icon]) => (
+        <SidebarItem
+          {...rail(label)}
+          key={to}
+          asChild
+          icon={<Icon />}
+          active={pathname === to}
+        >
+          <NavLink end to={to}>
+            {open && label}
+          </NavLink>
+        </SidebarItem>
+      ));
   return (
     <div className="flex h-dvh">
       <Sidebar
