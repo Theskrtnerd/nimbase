@@ -676,3 +676,146 @@ test("creates stacks from a public archive and reuses imported skills", async ()
     { name: "mine" },
   ]);
 });
+
+test("previews marketplace plugins and imports only their declared skills", async () => {
+  const owner = await person("Vela Fen", "vela@bundle.example");
+  await owner.request("workspaces", "POST", { name: "Hollow" });
+  const base = "https://github.com/hollow/bundles/tree/main";
+  const doc = "---\nname: tally\ndescription: Count entries\n---\n";
+  let manifest = JSON.stringify({
+    name: "ledger",
+    description: "Ledger tools",
+    version: "2",
+    skills: ["./packs/"],
+  });
+  const server = createApp(
+    db,
+    auth,
+    null,
+    async () =>
+      new Response(
+        gzipTar([
+          ["pax", "52 comment=" + "1".repeat(40) + "\n", "g"],
+          [
+            "root/marketplace.json",
+            JSON.stringify({
+              metadata: { pluginRoot: "./kits" },
+              plugins: [
+                { name: "relay", source: "./relay" },
+                { name: "ledger", source: "./ledger" },
+                {
+                  name: "remote",
+                  source: { source: "github", repo: "hollow/tools" },
+                },
+              ],
+            }),
+          ],
+          ["root/kits/relay/hooks/hooks.json", "{}"],
+          ["root/kits/ledger/.claude-plugin/plugin.json", "{}"],
+          ["root/kits/ledger/.cursor-plugin/plugin.json", manifest],
+          ["root/kits/ledger/packs/tally/SKILL.md", doc],
+          ["root/kits/ledger/extra/shade/SKILL.md", "invalid"],
+          ["root/kits/ledger/agents/reader.md", "read"],
+          ["root/kits/ledger/hooks/hooks.json", "{}"],
+          ["root/kits/ledger/rules/one.md", "rule"],
+          ["root/kits/ledger/commands/two.md", "command"],
+        ]),
+      ),
+  );
+  const post = async (path: string, body: unknown) =>
+    server.request("/api/" + path, {
+      method: "POST",
+      headers: { cookie: owner.cookie, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const preview = async (url: string) =>
+    (await post("imports/github/preview", { url })).json();
+  const url = base + "/kits/ledger";
+  const market = await preview(base);
+  expect(market.skills).toBeUndefined();
+  expect(market.plugins).toMatchObject([
+    { name: "ledger", url, skillCount: 1 },
+    { name: "remote", reason: "In another repo" },
+  ]);
+  expect(
+    (await post("imports/github", { url: base, names: ["tally"] })).status,
+  ).toBe(400);
+  expect(await preview(url)).toMatchObject({
+    plugin: { name: "ledger", description: "Ledger tools", version: "2" },
+    leftOut: { agents: 1, rules: 1, hooks: 1, commands: 1, skills: 1 },
+    skills: [{ name: "tally" }],
+  });
+  expect(
+    await (
+      await post("imports/github", { url, names: ["tally", "shade"] })
+    ).json(),
+  ).toMatchObject({
+    imported: ["tally"],
+    skipped: ["shade: Skill not found."],
+  });
+  expect(await preview(url + "/packs/tally")).toMatchObject({
+    skills: [{ name: "tally" }],
+  });
+  expect(
+    await (await post("skills/tally/update-from-origin", {})).json(),
+  ).toEqual({ message: "Already up to date." });
+  manifest = JSON.stringify({ skills: "../../" });
+  expect((await preview(url)).skills).toEqual([]);
+});
+
+test("rejects a marketplace with only skill-free plugins", async () => {
+  const { publicArchive } = await import("../server/public-import.js");
+  await expect(
+    publicArchive(
+      "hollow/bundles",
+      async () =>
+        new Response(
+          gzipTar([
+            ["pax", "52 comment=" + "1".repeat(40) + "\n", "g"],
+            [
+              "root/marketplace.json",
+              JSON.stringify({
+                plugins: [{ name: "relay", source: "./relay" }],
+              }),
+            ],
+            ["root/relay/hooks/hooks.json", "{}"],
+          ]),
+        ),
+    ),
+  ).rejects.toMatchObject({
+    status: 400,
+    message: "No plugins with skills found.",
+  });
+});
+
+test("falls back to plain folders for broken manifests and classifies limits", async () => {
+  const { publicArchive } = await import("../server/public-import.js");
+  const doc = "---\nname: tally\ndescription: Count entries\n---\n";
+  const entries: [string, string][] = [
+    ["root/plugin.json", "{"],
+    ["root/bad/SKILL.md", "bad"],
+    ["root/large/SKILL.md", "x".repeat(1048577)],
+  ];
+  for (const count of [200, 400]) {
+    entries.push(["root/set" + count + "/SKILL.md", doc]);
+    for (let i = 0; i < count; i++)
+      entries.push(["root/set" + count + "/" + i, "a"]);
+  }
+  const archive = await publicArchive(
+    "hollow/library",
+    async () =>
+      new Response(
+        gzipTar([
+          ["pax", "52 comment=" + "1".repeat(40) + "\n", "g"],
+          ...entries,
+        ]),
+      ),
+  );
+  expect(archive.plugin).toBeUndefined();
+  expect(archive.skills.map((s) => s.reasonCode)).toEqual([
+    "invalid",
+    "tooLarge",
+    "tooManyFiles",
+    "tooManyFiles",
+  ]);
+});

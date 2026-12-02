@@ -955,3 +955,69 @@ test("share dialog omits public links when the workspace disables them", async (
   expect(screen.queryByText("Anyone with the link")).toBeNull();
   expect(screen.queryByRole("button", { name: "Copy link" })).toBeNull();
 });
+
+test("chooses a marketplace plugin and prefills its stack", async () => {
+  const preview = { repo: "fern/library", ref: "main", folder: "" };
+  const url = "https://github.com/fern/library/tree/main/kit";
+  const route = "POST imports/github/preview";
+  const { user, routes, fetch } = open("/", {
+    stacks: [],
+    [route]: {
+      ...preview,
+      plugins: [
+        {
+          name: "kit",
+          description: "Tools",
+          folder: "kit",
+          skillCount: 1,
+          url,
+        },
+        {
+          name: "remote",
+          description: "",
+          folder: "",
+          skillCount: 0,
+          url: "",
+          reason: "In another repo",
+        },
+      ],
+    },
+  });
+  await user.click(await button("New stack"));
+  await user.click(screen.getByText("From GitHub"));
+  await user.type(screen.getByLabelText("Public GitHub link"), "fern/library");
+  await user.click(await button("Find skills"));
+  expect(
+    (
+      (await screen.findByRole("button", {
+        name: /remote/,
+      })) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  routes[route] = {
+    ...preview,
+    folder: "kit",
+    plugin: { name: "Moss Kit", description: "  Count entries  " },
+    leftOut: { agents: 1 },
+    skills: [
+      {
+        name: "tally",
+        description: "Count",
+        folder: "kit/tally",
+        reason: "Use at most 200 files.",
+        reasonCode: "tooManyFiles",
+      },
+    ],
+  };
+  await user.click(await screen.findByRole("button", { name: /kit.*1 skill/ }));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/imports/github/preview",
+    expect.objectContaining({ body: JSON.stringify({ url }) }),
+  );
+  expect(await screen.findByDisplayValue("moss-kit")).toBeTruthy();
+  expect(screen.getByDisplayValue("Count entries")).toBeTruthy();
+  expect(screen.getByText("Not imported: 1 agent")).toBeTruthy();
+  expect(screen.getByTitle("Use at most 200 files.").textContent).toContain(
+    "Too many files",
+  );
+});

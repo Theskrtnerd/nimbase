@@ -1196,6 +1196,17 @@ export function createApp(
       const { url, names } = input;
       const archive = await publicArchive(url, fetcher),
         a = c.get("access");
+      if (archive.plugins) {
+        if (!preview)
+          throw new SkillError(400, "Choose a plugin link to import.");
+        return c.json({
+          repo: archive.repo,
+          ref: archive.ref,
+          folder: archive.folder,
+          sha: archive.sha,
+          plugins: archive.plugins,
+        });
+      }
       return db.transaction(async (tx) => {
         await lockWorkspace(tx, a.workspaceId);
         const policy = await access(tx, a);
@@ -1242,6 +1253,7 @@ export function createApp(
             folder,
             description,
             reason,
+            reasonCode: item.reasonCode ?? (reason ? "nameTaken" : undefined),
             reusable: reusable || undefined,
             skipped: item.skipped,
           });
@@ -1290,6 +1302,8 @@ export function createApp(
                 ref: archive.ref,
                 folder: archive.folder,
                 sha: archive.sha,
+                plugin: archive.plugin,
+                leftOut: archive.leftOut,
                 skills,
               }
             : { imported, skipped, stack: created?.name },

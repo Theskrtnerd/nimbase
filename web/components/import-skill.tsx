@@ -70,17 +70,64 @@ const preview = z.object({
   repo: z.string(),
   ref: z.string(),
   folder: z.string(),
-  skills: z.array(
-    z.object({
-      folder: z.string(),
-      name: z.string(),
-      description: z.string(),
-      reason: z.string().optional(),
-      reusable: z.boolean().optional(),
-    }),
-  ),
+  plugins: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string(),
+        folder: z.string(),
+        url: z.string(),
+        skillCount: z.number(),
+        reason: z.string().optional(),
+      }),
+    )
+    .optional(),
+  plugin: z
+    .object({
+      name: z.string().optional(),
+      description: z.string().optional(),
+      version: z.string().optional(),
+    })
+    .optional(),
+  leftOut: z.record(z.string(), z.number()).optional(),
+  skills: z
+    .array(
+      z.object({
+        folder: z.string(),
+        name: z.string(),
+        description: z.string(),
+        reason: z.string().optional(),
+        reasonCode: z
+          .enum(["tooManyFiles", "tooLarge", "invalid", "nameTaken"])
+          .optional(),
+        reusable: z.boolean().optional(),
+      }),
+    )
+    .default([]),
 });
 export type Preview = z.infer<typeof preview>;
+export function leftOutLine(counts: Preview["leftOut"]) {
+  const items = ["agents", "rules", "hooks", "commands", "skills"].flatMap(
+    (key) => {
+      const count = counts?.[key];
+      return count
+        ? [
+            count +
+              " " +
+              (count === 1 ? key.slice(0, -1) : key) +
+              (key === "skills" ? " outside the skills folder" : ""),
+          ]
+        : [];
+    },
+  );
+  return items.length ? "Not imported: " + items.join(", ") : "";
+}
+const labels = {
+  tooManyFiles: "Too many files",
+  tooLarge: "Too large",
+  invalid: "Invalid SKILL.md",
+  nameTaken: "Name taken",
+};
 export function useGitHubPicker() {
   const [url, setUrl] = useState(""),
     [result, setResult] = useState<Preview>(),
@@ -95,7 +142,7 @@ export function SkillChecklistRow({
   onToggle,
   label,
 }: {
-  skill: { name: string; description: string };
+  skill: { name: string; description: string; reason?: string };
   available: boolean;
   busy: boolean;
   checked: boolean;
@@ -103,7 +150,10 @@ export function SkillChecklistRow({
   label?: ReactNode;
 }) {
   return (
-    <label className="border-line-soft flex items-start gap-2 border-t py-3">
+    <label
+      title={skill.reason}
+      className="border-line-soft flex items-start gap-2 border-t py-3"
+    >
       <Checkbox
         checked={available && checked}
         disabled={!available || busy}
@@ -132,6 +182,24 @@ export function GitHubPicker({
 }) {
   const selectable = (s: Preview["skills"][number]) =>
     !s.reason || (!!found && !!s.reusable);
+  function load(url: string) {
+    void action.run(async () => {
+      const data = await request("imports/github/preview", preview, "POST", {
+        url,
+      });
+      const ready = data.skills.filter(selectable);
+      setUrl(url);
+      setResult(data);
+      select(
+        found
+          ? ready.map((s) => s.name)
+          : ready.length === 1
+            ? [ready[0].name]
+            : [],
+      );
+      if (!data.plugins) found?.(data);
+    });
+  }
   return (
     <>
       {!result && (
@@ -139,24 +207,7 @@ export function GitHubPicker({
           className="grid gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void action.run(async () => {
-              const data = await request(
-                "imports/github/preview",
-                preview,
-                "POST",
-                { url },
-              );
-              const ready = data.skills.filter(selectable);
-              setResult(data);
-              select(
-                found
-                  ? ready.map((s) => s.name)
-                  : ready.length === 1
-                    ? [ready[0].name]
-                    : [],
-              );
-              found?.(data);
-            });
+            load(url);
           }}
         >
           <label htmlFor="github-link">Public GitHub link</label>
@@ -199,36 +250,72 @@ export function GitHubPicker({
               Change link
             </Button>
           </div>
-          <p className="text-caption text-ink-faint">
-            {result.skills.length}{" "}
-            {result.skills.length === 1 ? "skill" : "skills"} found
-          </p>
-          <div className="max-h-[50dvh] overflow-auto">
-            {result.skills.map((s) => (
-              <SkillChecklistRow
-                key={s.folder}
-                skill={s}
-                available={selectable(s)}
-                busy={action.busy}
-                checked={names.includes(s.name)}
-                onToggle={(checked) =>
-                  select(
-                    checked
-                      ? [...names, s.name]
-                      : names.filter((n) => n !== s.name),
-                  )
-                }
-                label={
-                  s.reason &&
-                  (found && s.reusable
-                    ? "Already here"
-                    : s.reason === "A skill with this name already exists"
-                      ? "Name taken"
-                      : "Invalid SKILL.md")
-                }
-              />
-            ))}
-          </div>
+          {result.plugins ? (
+            <div className="max-h-[50dvh] overflow-auto">
+              <p className="text-caption text-ink-faint">
+                {result.plugins.length}{" "}
+                {result.plugins.length === 1 ? "plugin" : "plugins"}
+              </p>
+              {result.plugins.map((p) => (
+                <Button
+                  key={p.name}
+                  variant="bare"
+                  className="border-line-soft flex h-auto w-full rounded-none border-t py-3 text-left"
+                  disabled={!!p.reason || action.busy}
+                  onClick={() => load(p.url)}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="font-mono">{p.name}</span>
+                    <span className="text-caption text-ink-faint block truncate">
+                      {p.description}
+                    </span>
+                  </span>
+                  <span className="text-label">
+                    {p.reason ||
+                      p.skillCount +
+                        " " +
+                        (p.skillCount === 1 ? "skill" : "skills")}
+                  </span>
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <>
+              <p className="text-caption text-ink-faint">
+                {result.skills.length}{" "}
+                {result.skills.length === 1 ? "skill" : "skills"} found
+              </p>
+              {leftOutLine(result.leftOut) && (
+                <p className="text-caption text-ink-faint">
+                  {leftOutLine(result.leftOut)}
+                </p>
+              )}
+              <div className="max-h-[50dvh] overflow-auto">
+                {result.skills.map((s) => (
+                  <SkillChecklistRow
+                    key={s.folder}
+                    skill={s}
+                    available={selectable(s)}
+                    busy={action.busy}
+                    checked={names.includes(s.name)}
+                    onToggle={(checked) =>
+                      select(
+                        checked
+                          ? [...names, s.name]
+                          : names.filter((n) => n !== s.name),
+                      )
+                    }
+                    label={
+                      s.reason &&
+                      (found && s.reusable
+                        ? "Already here"
+                        : labels[s.reasonCode ?? "invalid"])
+                    }
+                  />
+                ))}
+              </div>
+            </>
+          )}
         </>
       )}
     </>
@@ -258,7 +345,7 @@ export function ImportSkill({
             {action.error}
           </p>
         )}
-        {result && (
+        {result && !result.plugins && (
           <DialogFooter className="justify-end">
             <Button
               variant="primary"

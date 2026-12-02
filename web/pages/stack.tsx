@@ -27,6 +27,7 @@ import { Input } from "../components/ui/input";
 import { Segmented } from "../components/ui/segmented";
 import {
   GitHubPicker,
+  leftOutLine,
   SkillChecklistRow,
   useGitHubPicker,
   type Preview,
@@ -53,9 +54,14 @@ const stack = z.object({
   canDelete: z.boolean(),
   skills: skillList,
 });
-function defaultName({ repo, folder }: Preview) {
+function defaultName({ repo, folder, plugin }: Preview) {
   return (
-    (folder.split("/").at(-1) || repo.split("/").at(-1) || "")
+    (
+      plugin?.name?.trim() ||
+      folder.split("/").at(-1) ||
+      repo.split("/").at(-1) ||
+      ""
+    )
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
@@ -99,11 +105,14 @@ export function NewStack({
             action={action}
             found={(data) => {
               setName(defaultName(data));
-              setDescription("Skills from " + data.repo);
+              setDescription(
+                data.plugin?.description?.trim().slice(0, 1024) ||
+                  "Skills from " + data.repo,
+              );
             }}
           />
         )}
-        {github && !picker.result ? (
+        {github && (!picker.result || picker.result.plugins) ? (
           error
         ) : (
           <form
@@ -139,7 +148,14 @@ export function NewStack({
                 }
                 refresh();
                 close();
-                navigate("/stacks/" + created, { state: { skipped } });
+                navigate("/stacks/" + created, {
+                  state: {
+                    skipped,
+                    leftOut: github
+                      ? leftOutLine(picker.result?.leftOut)
+                      : undefined,
+                  },
+                });
               });
             }}
           >
@@ -387,7 +403,10 @@ function Detail({ name }: { name: string }) {
   const close = () => setDialog("");
   const navigate = useNavigate(),
     action = useAction();
-  const skipped = useLocation().state?.skipped as string[] | undefined;
+  const { leftOut, skipped } = (useLocation().state ?? {}) as {
+    leftOut?: string;
+    skipped?: string[];
+  };
   const data = detail.data;
   const editable = (access.data?.level ?? data?.level) === "edit";
   async function saveSkills(skills: string[]) {
@@ -404,6 +423,11 @@ function Detail({ name }: { name: string }) {
       {detail.error && <p className="text-danger">{detail.error}</p>}
       {data && (
         <section className="px-6 py-5">
+          {leftOut && (
+            <p role="status" className="text-caption text-ink-faint mb-4">
+              {leftOut}
+            </p>
+          )}
           {!!skipped?.length && (
             <p role="status" className="mb-4">
               Skipped: {skipped.join(" ")}
