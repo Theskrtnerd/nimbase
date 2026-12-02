@@ -1,8 +1,9 @@
+import { changeTeam, directory, memberContext } from "../people.js";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { operation } from "./define.js";
 import { stack, skill, githubRepo } from "../db/schema.js";
-import { skillName, description } from "../../shared/skills.js";
+import { skillName, description, named } from "../../shared/skills.js";
 import { lockWorkspace, skillPermission, SkillError } from "../skills.js";
 import {
   createStack,
@@ -169,16 +170,36 @@ export const stackOperations = [
   }),
   operation({
     name: "delete",
-    title: "Delete a skill or stack",
+    title: "Delete a skill, stack or team",
     effect: "replace",
     description:
-      "Delete a skill or stack when the person asks. This cannot be undone.",
+      "Delete a skill, stack or team when the person asks. This cannot be undone.",
     input: z.object({
-      kind: z.enum(["skill", "stack"]).describe("The kind of item to delete."),
-      name: skillName.describe("The name of the item to delete."),
+      kind: z
+        .enum(["skill", "stack", "team"])
+        .describe("The kind of item to delete."),
+      name: named.shape.name.describe("The name of the item to delete."),
     }),
     run: ({ db, access: a }, { name, kind }) =>
       db.transaction(async (tx) => {
+        if (kind === "team") {
+          const m = await memberContext(tx, a.userId, true);
+          const t = (await directory(tx, m.workspaceId)).teams.find(
+            (t) => t.name === name,
+          );
+          if (!t)
+            throw new SkillError(
+              404,
+              "Team not found. Call get_workspace to see your teams.",
+            );
+          await changeTeam(tx, m.workspaceId, t.id, null);
+          return (
+            "Deleted the team " + name + ". Its members stay in the workspace."
+          );
+        }
+        const valid = skillName.safeParse(name);
+        if (!valid.success)
+          throw new SkillError(400, valid.error.issues[0].message);
         await lockWorkspace(tx, a.workspaceId);
         const resource = kind === "stack" ? stack : skill;
         const p = await skillPermission(tx, a, name, resource);

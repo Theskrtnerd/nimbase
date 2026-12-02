@@ -12,6 +12,7 @@ export type Context = {
 };
 export type Operation<S extends z.ZodObject> = {
   name: string;
+  admin?: true;
   title: string;
   description: string;
   input: S;

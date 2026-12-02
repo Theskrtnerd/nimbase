@@ -315,6 +315,8 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     "get_guide",
     "get_skill",
     "get_stack",
+    "get_usage",
+    "get_workspace",
     "list_stacks",
     "report_issue",
     "restore_skill",

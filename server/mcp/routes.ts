@@ -48,7 +48,9 @@ export async function connector(
 export function connectorRoutes(
   database: Database,
   auth: ReturnType<typeof createAuth>,
-  currentWorkspace: (userId: string) => Promise<{ id: string } | null>,
+  currentWorkspace: (
+    userId: string,
+  ) => Promise<{ id: string; role: string } | null>,
   sender: Sender | null,
 ) {
   const app = new Hono<{
@@ -150,7 +152,9 @@ export function connectorRoutes(
     return handleMcp(
       c.req.raw,
       db,
-      ws ? { userId: identity.userId, workspaceId: ws.id } : null,
+      ws
+        ? { userId: identity.userId, workspaceId: ws.id, role: ws.role }
+        : null,
       identity.name,
       origin,
       auth.options.secret,

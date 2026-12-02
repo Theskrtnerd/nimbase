@@ -8,7 +8,7 @@ import { operations } from "../operations.js";
 export async function handleMcp(
   request: Request,
   db: Database["client"],
-  access: Access | null,
+  access: (Access & { role: string }) | null,
   agent: string,
   origin: string,
   secret: string,
@@ -80,6 +80,7 @@ export async function handleMcp(
   const replaces = { ...adds, destructiveHint: true };
   const effects = { read: annotations, write: adds, replace: replaces };
   for (const op of operations) {
+    if (op.admin && access?.role !== "admin") continue;
     server.registerTool(
       op.name,
       {

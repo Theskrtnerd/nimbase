@@ -2,9 +2,12 @@ import { stackOperations } from "./operations/stacks.js";
 import { get_guide, report_issue } from "./operations/general.js";
 import { skillOperations } from "./operations/skills.js";
 
+import { workspaceOperations } from "./operations/workspace.js";
+
 export const operations = [
   get_guide,
   ...skillOperations,
   ...stackOperations,
+  ...workspaceOperations,
   report_issue,
 ];
