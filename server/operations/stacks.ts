@@ -91,7 +91,7 @@ export const stackOperations = [
     title: "Save a stack",
     effect: "replace",
     description:
-      "Create a stack or change its description, skills or order. Fields you leave out are kept.",
+      "Create a stack or change its description, skills or order. Fields you leave out are kept. Read get_guide topic building-a-stack first.",
     input: z.object({
       name,
       description: description

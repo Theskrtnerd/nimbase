@@ -26,7 +26,7 @@ export const sharingOperations = [
     title: "Share a skill or stack",
     effect: "replace",
     description:
-      "Change one recipient's access. If the person has not said who should get it, ask.",
+      "Change one recipient's access. If the person has not said who should get it, ask. Read get_guide topic sharing first.",
     input: z.object({
       kind,
       name,
@@ -59,7 +59,7 @@ export const sharingOperations = [
     title: "Set a public link",
     effect: "replace",
     description:
-      "The link works for people outside the workspace, so only create one when the person asks.",
+      "The link works for people outside the workspace, so only create one when the person asks. Read get_guide topic sharing first.",
     input: z.object({
       kind,
       name,
@@ -100,7 +100,7 @@ export const sharingOperations = [
     effect: "replace",
     title: "Import from GitHub",
     description:
-      "Import from a public GitHub link. Run it with dry_run first and show the person the list, unless they already said what to import.",
+      "Import from a public GitHub link. Run it with dry_run first and show the person the list, unless they already said what to import. Read get_guide topic importing first.",
     input: z.object({
       url: z.string().describe("Public GitHub link to import."),
       names: z
@@ -175,7 +175,7 @@ export const sharingOperations = [
     effect: "replace",
     title: "Update from source",
     description:
-      "Pull changes from the original GitHub link. Run it with dry_run first.",
+      "Pull changes from the original GitHub link. Run it with dry_run first. Read get_guide topic importing first.",
     input: z.object({
       kind,
       name,
