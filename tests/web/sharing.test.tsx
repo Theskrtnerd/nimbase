@@ -259,6 +259,10 @@ test("shares with each subject, changes a level and removes access", async () =>
   const { user, fetch, routes } = open("/skills/review");
   await user.click(await button("Share"));
   const search = screen.getByLabelText("Add a person or team");
+  const linkRow = within(screen.getByRole("dialog")).getByText(
+    "Anyone with the link",
+  );
+  expect(linkRow.closest(".border-t")).toBeNull();
   await user.type(search, "unmatched");
   await screen.findByText("No people or teams found.");
   await user.clear(search);
@@ -287,6 +291,7 @@ test("shares with each subject, changes a level and removes access", async () =>
       }),
     );
   }
+  expect(linkRow.closest(".border-t")).toBeTruthy();
   await user.click(screen.getAllByRole("button", { name: "Can use" })[0]);
   grants[0].level = "edit";
   await user.click(
@@ -1022,6 +1027,14 @@ test("chooses a marketplace plugin and prefills its stack", async () => {
         reason: "Use at most 200 files.",
         reasonCode: "tooManyFiles",
       },
+      {
+        name: "notes",
+        description: "Notes",
+        folder: "kit/notes",
+        reason: "A skill with this name already exists",
+        reasonCode: "nameTaken",
+        reusable: true,
+      },
     ],
   };
   await user.click(await screen.findByRole("button", { name: /kit.*1 skill/ }));
@@ -1032,6 +1045,11 @@ test("chooses a marketplace plugin and prefills its stack", async () => {
   expect(await screen.findByDisplayValue("moss-kit")).toBeTruthy();
   expect(screen.getByDisplayValue("Count entries")).toBeTruthy();
   expect(screen.getByText("Not imported: 1 agent")).toBeTruthy();
+  expect(
+    screen.getByTitle(
+      "This skill is already in Nimbase. Ticking it adds it to the stack.",
+    ).textContent,
+  ).toContain("Already here");
   expect(screen.getByTitle("Use at most 200 files.").textContent).toContain(
     "Too many files",
   );
@@ -1174,7 +1192,7 @@ test.each(["Plugin", "Folder of skills", "Marketplace"])(
       );
       expect(
         dialog
-          .getByRole("combobox", { name: "Who gets it for second" })
+          .getByRole("button", { name: "Who gets it for second" })
           .hasAttribute("disabled"),
       ).toBe(true);
       await user.click(
@@ -1186,7 +1204,10 @@ test.each(["Plugin", "Folder of skills", "Marketplace"])(
         dialog.getByRole("textbox", { name: "Stack name" }),
         "chosen",
       );
-      await user.selectOptions(dialog.getByRole("combobox"), "specific");
+      await user.click(dialog.getByRole("button", { name: "Who gets it" }));
+      await user.click(
+        screen.getByRole("menuitemcheckbox", { name: "Specific people" }),
+      );
       await user.type(
         dialog.getByRole("textbox", { name: "Add a person or team" }),
         "Ash",

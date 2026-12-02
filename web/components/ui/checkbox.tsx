@@ -6,7 +6,7 @@ export function Checkbox(props: Omit<ComponentProps<"input">, "type">) {
       <input
         {...props}
         type="checkbox"
-        className="peer border-line checked:bg-ink disabled:bg-deep size-4 appearance-none rounded-sm border"
+        className="peer rounded-tag bg-surface inset-ring-line checked:bg-ink disabled:bg-sub disabled:inset-ring-line-soft size-4 cursor-[inherit] appearance-none inset-ring checked:inset-ring-0 disabled:inset-ring"
       />
       <Check
         aria-hidden

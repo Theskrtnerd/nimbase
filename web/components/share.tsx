@@ -80,54 +80,62 @@ export function Share({
           includeWorkspace
           add={(g) => save([...access.grants, g])}
         />
-        <div className="-mx-2 max-h-64 overflow-auto">
-          {access.grants.map((g) => (
-            <ListRow
-              key={g.kind + g.id}
-              title={grantName(g)}
-              meta={g.detail}
-              trailing={
-                <Menu>
-                  <MenuTrigger disabled={action.busy}>
-                    Can {g.level}
-                  </MenuTrigger>
-                  <MenuContent align="end">
-                    {(useOnly
-                      ? (["use"] as const)
-                      : (["use", "edit"] as const)
-                    ).map((level) => (
-                      <MenuCheckboxItem
-                        key={level}
-                        checked={g.level === level}
+        {access.grants.length > 0 && (
+          <div className="-mx-2 max-h-64 overflow-auto">
+            {access.grants.map((g) => (
+              <ListRow
+                key={g.kind + g.id}
+                title={grantName(g)}
+                meta={g.detail}
+                trailing={
+                  <Menu>
+                    <MenuTrigger disabled={action.busy}>
+                      Can {g.level}
+                    </MenuTrigger>
+                    <MenuContent align="end">
+                      {(useOnly
+                        ? (["use"] as const)
+                        : (["use", "edit"] as const)
+                      ).map((level) => (
+                        <MenuCheckboxItem
+                          key={level}
+                          checked={g.level === level}
+                          onSelect={() =>
+                            save(
+                              access.grants.map((other) =>
+                                other === g ? { ...g, level } : other,
+                              ),
+                            )
+                          }
+                        >
+                          Can {level}
+                        </MenuCheckboxItem>
+                      ))}
+                      <MenuSeparator />
+                      <MenuItem
+                        danger
                         onSelect={() =>
-                          save(
-                            access.grants.map((other) =>
-                              other === g ? { ...g, level } : other,
-                            ),
-                          )
+                          save(access.grants.filter((other) => other !== g))
                         }
                       >
-                        Can {level}
-                      </MenuCheckboxItem>
-                    ))}
-                    <MenuSeparator />
-                    <MenuItem
-                      danger
-                      onSelect={() =>
-                        save(access.grants.filter((other) => other !== g))
-                      }
-                    >
-                      <UserMinus />
-                      Remove access
-                    </MenuItem>
-                  </MenuContent>
-                </Menu>
-              }
-            />
-          ))}
-        </div>
+                        <UserMinus />
+                        Remove access
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                }
+              />
+            ))}
+          </div>
+        )}
         {(access.publicLinks ?? workspace.publicLinks) !== false && (
-          <div className="border-line-soft border-t pt-2">
+          <div
+            className={
+              access.grants.length
+                ? "border-line-soft border-t pt-2"
+                : undefined
+            }
+          >
             <ListRow
               title="Anyone with the link"
               meta={

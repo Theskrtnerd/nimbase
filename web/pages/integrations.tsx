@@ -474,14 +474,17 @@ function ConnectRepo({
                     }
                     disabled={!row.checked}
                     value={row.audience}
-                    onChange={(e) => change(i, { audience: e.target.value })}
-                  >
-                    <option value="me">Only me</option>
-                    <option value="specific">Specific people</option>
-                    <option value="workspace">
-                      Everyone at {workspace.name}
-                    </option>
-                  </Select>
+                    className="w-full justify-between text-left"
+                    onChange={(audience) => change(i, { audience })}
+                    options={[
+                      { value: "me", label: "Only me" },
+                      { value: "specific", label: "Specific people" },
+                      {
+                        value: "workspace",
+                        label: "Everyone at " + workspace.name,
+                      },
+                    ]}
+                  />
                 </label>
                 {row.checked && row.audience === "specific" && (
                   <div className="col-span-full grid gap-2">

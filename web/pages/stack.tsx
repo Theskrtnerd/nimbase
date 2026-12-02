@@ -473,7 +473,7 @@ function AddSkills({
               />
             </div>
             <div className="border-line-soft relative border-t">
-              <div className="h-[min(372px,50dvh)] overflow-auto [&>label:first-child]:border-t-0 [&>label:last-child]:mb-10">
+              <div className="h-[min(372px,50dvh)] overflow-auto pr-4 [&>label:first-child]:border-t-0 [&>label:last-child]:mb-10">
                 {matches ? (
                   matches.length ? (
                     matches.map((skill) => {
@@ -485,11 +485,7 @@ function AddSkills({
                           available={!inStack}
                           busy={action.busy}
                           checked={selected.includes(skill.name)}
-                          label={
-                            inStack && (
-                              <span className="text-ink-faint">In stack</span>
-                            )
-                          }
+                          label={inStack && "In stack"}
                           onToggle={(checked) =>
                             select((names) =>
                               checked

@@ -107,9 +107,10 @@ export function AppShell() {
   const [feedback, setFeedback] = useState(false);
   const theme = useTheme();
   const account = useContext(Account)!;
-  const [open, setOpen] = useState(
-    () => localStorage.getItem("sidebar-collapsed") !== "true",
-  );
+  const [open, setOpen] = useState(() => {
+    const stored = localStorage.getItem("sidebar-collapsed");
+    return stored === null ? window.innerWidth >= 768 : stored !== "true";
+  });
 
   const [stackRevision, setStackRevision] = useState(0);
   const refreshStacks = useCallback(() => setStackRevision((v) => v + 1), []);

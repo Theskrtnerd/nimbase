@@ -1,9 +1,34 @@
-import type { ComponentProps } from "react";
-export function Select(props: ComponentProps<"select">) {
+import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from "./menu";
+
+export function Select({
+  value,
+  onChange,
+  options,
+  ...trigger
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: { value: string; label: string }[];
+  "aria-label": string;
+  disabled?: boolean;
+  className?: string;
+}) {
   return (
-    <select
-      className="rounded-control bg-surface border-line h-8 w-full border px-2"
-      {...props}
-    />
+    <Menu>
+      <MenuTrigger {...trigger}>
+        {options.find((option) => option.value === value)?.label}
+      </MenuTrigger>
+      <MenuContent width="sm">
+        {options.map((option) => (
+          <MenuCheckboxItem
+            key={option.value}
+            checked={option.value === value}
+            onSelect={() => onChange(option.value)}
+          >
+            {option.label}
+          </MenuCheckboxItem>
+        ))}
+      </MenuContent>
+    </Menu>
   );
 }

@@ -51,6 +51,21 @@ test("sidebar follows navigation and reopens on the current page", async () => {
     "People",
   );
 });
+test.each([
+  [null, "Expand sidebar"],
+  ["false", "Collapse sidebar"],
+] as const)(
+  "narrow sidebar respects stored preference %s",
+  async (stored, toggle) => {
+    vi.stubGlobal("innerWidth", 700);
+    localStorage.removeItem("sidebar-collapsed");
+    if (stored !== null) localStorage.setItem("sidebar-collapsed", stored);
+    serve(session);
+    await open();
+    expect(await screen.findByRole("button", { name: toggle })).toBeTruthy();
+  },
+);
+
 test.each(["/components", "/preview/skills"])(
   "production omits %s",
   async (path) => {
@@ -711,28 +726,42 @@ test("domain and public link controls save independently", async () => {
     expect.objectContaining({ body: JSON.stringify({ publicLinks: false }) }),
   );
 });
-test.each(["admin", "member", "empty"])(
+test.each(["admin", "member", "sparse", "empty"])(
   "renders workspace usage for %s",
   async (role) => {
-    const { Usage } = await import("../../web/pages/usage");
+    const { Usage, SkillUsage } = await import("../../web/pages/usage");
+    const sparse = role === "sparse";
+    const admin = role === "admin" || sparse;
+    const total = sparse ? 2 : 60;
+    const lastUsed = new Date().toISOString();
     const data = {
-      byAgent: [{ name: "Finch", uses: 1 }],
-      ...(role === "admin"
+      byAgent: sparse
+        ? [{ name: "Finch", uses: 2 }]
+        : [
+            { name: "Finch", uses: 45 },
+            { name: "Wren", uses: 15 },
+          ],
+      ...(admin
         ? {
-            people: 5,
-            byPerson: ["Fern", "Moss", "Elm", "Reed", "Vale"].map((name) => ({
-              name,
-              uses: 1,
-            })),
+            people: sparse ? 1 : 2,
+            byPerson: sparse
+              ? [{ name: "Fern", uses: 2 }]
+              : [
+                  { name: "Fern", uses: 36 },
+                  { name: "Moss", uses: 24 },
+                ],
           }
         : {}),
-      total: 1,
-      lastUsed: role === "empty" ? null : new Date().toISOString(),
+      total,
+      lastUsed: role === "empty" ? null : lastUsed,
       skillsUsed: 1,
       visibleSkills: 2,
-      topSkills: [detail],
-      unused: [],
-      days: [],
+      topSkills: [{ ...detail, uses: total, lastUsed }],
+      unused: [{ ...detail, name: "outline", uses: 0, lastUsed: null }],
+      days: [
+        { day: "2026-11-03", uses: 0 },
+        { day: "2026-12-02", uses: total },
+      ],
     };
     vi.stubGlobal(
       "fetch",
@@ -745,18 +774,78 @@ test.each(["admin", "member", "empty"])(
     );
     if (role === "empty") {
       expect(await screen.findByText("No uses yet")).toBeTruthy();
+      expect(
+        screen.getByText("Copies used from files on a laptop are not counted."),
+      ).toBeTruthy();
+      cleanup();
+      const card = render(
+        <SkillUsage
+          data={{ total: 0, lastUsed: null, byAgent: [], byPerson: [] }}
+        />,
+      );
+      expect(screen.getByText("No uses in the last 30 days")).toBeTruthy();
+      expect(screen.getByText("Never used")).toBeTruthy();
+      expect(screen.queryByRole("separator")).toBeNull();
+      expect(screen.queryByText("By agent")).toBeNull();
+      expect(screen.queryByText("By person")).toBeNull();
+      const olderUse = new Date(Date.now() - 31 * 86400000).toISOString();
+      card.rerender(
+        <SkillUsage data={{ total: 0, lastUsed: olderUse, byAgent: [] }} />,
+      );
+      expect(screen.getByText("Last used 31d ago")).toBeTruthy();
+      card.rerender(
+        <SkillUsage
+          data={{ total: 1, lastUsed, byAgent: [{ name: "Finch", uses: 1 }] }}
+        />,
+      );
+      expect(screen.getByText("1 use in the last 30 days")).toBeTruthy();
       return;
     }
-    expect(await screen.findByText("Finch")).toBeTruthy();
-    expect(Boolean(screen.queryByText("People"))).toBe(role === "admin");
-    expect(Boolean(screen.queryByText("Fern"))).toBe(role === "admin");
+    expect(await screen.findByText("Nov 3")).toBeTruthy();
+    expect(screen.getByText("Today")).toBeTruthy();
+    expect(screen.getByText("1 of 2")).toBeTruthy();
+    expect(screen.getByText("Skills used")).toBeTruthy();
+    expect(screen.getByText("Uses", { selector: "div" })).toBeTruthy();
+    expect(screen.getByText("Top agent")).toBeTruthy();
+    expect(Boolean(screen.queryByText("People"))).toBe(admin);
+    expect(Boolean(screen.queryByText("By person"))).toBe(admin);
+    expect(
+      screen.getByText(sparse ? "Last used Just now" : "About 2 a day"),
+    ).toBeTruthy();
+    expect(screen.getByText(sparse ? "All uses" : "75% of uses")).toBeTruthy();
+    if (sparse) expect(screen.getAllByText("Fern")).toHaveLength(2);
     if (role === "admin") {
-      expect(screen.queryByText("Vale")).toBeNull();
+      const picker = screen.getByRole("button", { name: "Time window" });
+      await userEvent.click(picker);
+      expect(
+        screen.getByRole("menuitemcheckbox", {
+          name: "Last 30 days",
+          checked: true,
+        }),
+      ).toBeTruthy();
       await userEvent.click(
-        screen.getByRole("button", { name: "All 5 people" }),
+        screen.getByRole("menuitemcheckbox", { name: "Last 7 days" }),
       );
-      expect(screen.getByText("Vale")).toBeTruthy();
+      expect(picker.textContent).toBe("Last 7 days");
+      expect(screen.getByText("Top: Fern, 60%")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Top skills" })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "outline" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "1 unused" }));
+      expect(screen.getByRole("heading", { name: "Unused" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "outline" })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "draft" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Top skills" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "All 2 skills" }),
+      );
+      expect(screen.getByRole("heading", { name: "All skills" })).toBeTruthy();
+      expect(
+        screen.getAllByRole("link").map((link) => link.textContent),
+      ).toEqual(["draft", "outline"]);
+      await userEvent.click(screen.getByRole("button", { name: "Top skills" }));
+      expect(screen.queryByRole("link", { name: "outline" })).toBeNull();
     }
+    if (sparse) return;
     cleanup();
     const fixture = serve({ ...session, workspace: { ...workspace, role } });
     const fallback = fixture.getMockImplementation()!;
@@ -766,7 +855,9 @@ test.each(["admin", "member", "empty"])(
         : fallback(path, options),
     );
     await open("/skills/draft");
-    expect(await screen.findByText("Last 30 days")).toBeTruthy();
+    expect(await screen.findByText("60 uses in the last 30 days")).toBeTruthy();
+    expect(screen.getByText("Last used Just now")).toBeTruthy();
+    expect(Boolean(screen.queryByText("Admins only"))).toBe(role === "admin");
     expect(Boolean(screen.queryByText("By person"))).toBe(role === "admin");
   },
 );

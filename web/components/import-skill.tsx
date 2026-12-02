@@ -145,6 +145,7 @@ export function SkillChecklistRow({
   checked,
   onToggle,
   label,
+  tooltip = skill.reason,
 }: {
   skill: { name: string; description: string; reason?: string };
   available: boolean;
@@ -152,26 +153,33 @@ export function SkillChecklistRow({
   checked: boolean;
   onToggle: (checked: boolean) => void;
   label?: ReactNode;
+  tooltip?: string;
 }) {
   return (
     <label
-      title={skill.reason}
-      className="border-line-soft flex items-start gap-2 border-t py-3"
+      title={tooltip}
+      className={`border-line-soft grid grid-cols-[16px_minmax(0,1fr)_auto_auto] items-start gap-x-3 border-t py-2.5 ${available && !busy ? "cursor-pointer" : "cursor-default"}`}
     >
-      <Checkbox
-        checked={available && checked}
-        disabled={!available || busy}
-        onChange={(e) => onToggle(e.target.checked)}
-      />
-      <span className="min-w-0 flex-1">
-        <span className={available ? "font-mono" : "text-ink-faint font-mono"}>
+      <span className="flex pt-px">
+        <Checkbox
+          checked={available && checked}
+          disabled={!available || busy}
+          onChange={(e) => onToggle(e.target.checked)}
+        />
+      </span>
+      <span className="min-w-0">
+        <span
+          className={`text-label font-mono font-medium ${available ? "text-ink" : "text-ink-faint"}`}
+        >
           {skill.name}
         </span>
-        <span className="text-caption text-ink-faint block truncate">
+        <span className="text-label text-ink-faint block truncate">
           {skill.description}
         </span>
       </span>
-      {label && <span className="text-label">{label}</span>}
+      {label && (
+        <span className="text-label text-ink-faint col-end-5">{label}</span>
+      )}
     </label>
   );
 }
@@ -270,7 +278,7 @@ export function GitHubPicker({
                 >
                   <span className="min-w-0 flex-1">
                     <span className="font-mono">{p.name}</span>
-                    <span className="text-caption text-ink-faint block truncate">
+                    <span className="text-label text-ink-faint block truncate">
                       {p.description}
                     </span>
                   </span>
@@ -308,6 +316,11 @@ export function GitHubPicker({
                           ? [...names, s.name]
                           : names.filter((n) => n !== s.name),
                       )
+                    }
+                    tooltip={
+                      found && s.reusable
+                        ? "This skill is already in Nimbase. Ticking it adds it to the stack."
+                        : undefined
                     }
                     label={
                       s.reason &&
