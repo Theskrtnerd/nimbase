@@ -19,6 +19,7 @@ import {
 import { ListRow } from "../components/ui/list-row";
 import { useMatch, useNavigate, useParams } from "react-router";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { skillAccess, skillDetail } from "../../shared/skills";
 import { request, ago, useResource } from "../lib/api";
 import { Button } from "../components/ui/button";
@@ -323,8 +324,8 @@ function Files({
       </nav>
       <Card className="min-w-0 flex-1 p-6">
         {path.endsWith(".md") ? (
-          <article className="[&_h1]:text-title [&_code]:bg-sub [&_code]:rounded-tag [&_pre]:bg-sub [&_pre]:rounded-control space-y-1.5 leading-relaxed [&_code]:px-1 [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-auto [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-5">
-            <Markdown skipHtml>
+          <article className="[&_h1]:text-title [&_code]:bg-sub [&_code]:rounded-tag [&_pre]:bg-sub [&_pre]:rounded-control [&_td]:border-line-soft space-y-1.5 leading-relaxed [&_code]:px-1 [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:font-semibold [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-auto [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_td]:border-t [&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_td:first-child]:pl-0 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-medium [&_th:first-child]:pl-0 [&_ul]:list-disc [&_ul]:pl-5">
+            <Markdown skipHtml remarkPlugins={[remarkGfm]}>
               {path === "SKILL.md" ? data.instructions : shown}
             </Markdown>
           </article>

@@ -85,7 +85,8 @@ const session = {
 const detail = {
   name: "draft",
   description: "Prepare notes",
-  instructions: "# Notes",
+  instructions:
+    "# Notes\n\n| Step | Owner |\n| --- | --- |\n| Draft | Callum |",
   version: 1,
   authorName: "Callum Fraser",
   authorAgent: null,
@@ -198,6 +199,7 @@ test("creates the first skill, reads markdown and switches files", async () => {
   await user.type(screen.getByLabelText("Instructions"), "# Notes");
   await user.click(screen.getByRole("button", { name: "Create" }));
   expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "Step" })).toBeTruthy();
   expect(fetch).toHaveBeenCalledWith(
     "/api/skills",
     expect.objectContaining({
