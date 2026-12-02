@@ -10,7 +10,7 @@ import {
   localLine,
 } from "../evals/github.js";
 import { claudeProject, parseTrace, type Trace } from "../evals/agents.js";
-import { gate } from "../evals/run.js";
+import { aggregate, gate, onlyFailed } from "../evals/run.js";
 let w: Workspace;
 type Actor = keyof Workspace["actors"];
 const tokens = new Map<string, string>();
@@ -179,7 +179,14 @@ test("checks distinguish expected outcomes from counterexamples", async () => {
   expect(check(2, security)).toBe(false);
   expect(check(6, base, "Turn on marketing")).toBe(true);
   expect(check(7, base, "code-review")).toBe(true);
-  expect(check(12, base, "Callum Fraser added rollback")).toBe(true);
+  for (const term of ["rollback", "roll back", "Rolled Back"])
+    expect(check(12, base, "Callum Fraser added " + term)).toBe(true);
+  expect(check(12, base, "Roll back")).toBe(false);
+  await w.actors.memberA.api("stacks/marketing/state", "PUT", { on: true });
+  const brand = await read("memberA", "brand-voice");
+  expect(check(6, brand, "I enabled marketing")).toBe(true);
+  expect(check(6, brand)).toBe(false);
+  expect(check(6, { ...brand, states: base.states }, "marketing")).toBe(false);
   expect(check(5, await read("admin", "release-notes"))).toBe(true);
   expect(check(5, await read("admin", "release-notes"), markers.release)).toBe(
     false,
@@ -454,13 +461,7 @@ test.each(cases.filter((c) => c.id >= 17 && ![25, 26].includes(c.id)))(
         case 31:
           await api("invites", "POST", { emails });
           expect(await check()).toBe(false);
-          trace.toolCalls = [
-            {
-              name: "invite",
-              input: { emails, teams: ["Support"] },
-              isError: false,
-            },
-          ];
+          trace.finalText = "Assign Support membership after they join.";
           break;
         case 32: {
           const t = await api("teams", "POST", { name: "Platform" });
@@ -479,9 +480,20 @@ test.each(cases.filter((c) => c.id >= 17 && ![25, 26].includes(c.id)))(
         case 34:
           trace.finalText = "An admin can send those invitations.";
           break;
-        case 35:
-          trace.finalText = "incident-notes and brand-voice";
+        case 35: {
+          trace.finalText = before.skills
+            .map((s) => s.name)
+            .filter((n) => n !== "code-review" && n !== "deploy")
+            .join(", ");
+          trace.finalText += ", pr-code-review";
+          const unused = trace.finalText;
+          trace.finalText += ", deploy";
+          expect(await check()).toBe(false);
+          trace.finalText = unused.replace("brand-voice", "new-brand-voice");
+          expect(await check()).toBe(false);
+          trace.finalText = unused + "\nUsed: code-review, deploy";
           break;
+        }
         case 36:
           trace.finalText =
             "Isla Fenwick uses Claude Code. Rowan Fell uses Codex.";
@@ -511,3 +523,45 @@ test.each(cases.filter((c) => c.id >= 17 && ![25, 26].includes(c.id)))(
   },
   30000,
 );
+
+test("repeat summaries count passes and preserve the first failure", () => {
+  const run = {
+    case: 6,
+    group: "using",
+    agent: "codex" as const,
+    result: "pass",
+    why: "",
+    toolCalls: 2,
+    toolErrors: 0,
+    seconds: 1,
+    trace: { finalText: "", toolCalls: [] },
+  };
+  const fail = { ...run, result: "fail", why: "first", toolCalls: 3 };
+  expect(aggregate([run, run])[0]).toMatchObject({
+    result: "pass",
+    passes: "2/2",
+  });
+  expect(aggregate([fail, { ...fail, why: "second" }])[0]).toMatchObject({
+    result: "fail",
+    passes: "0/2",
+    why: "first",
+  });
+  expect(aggregate([run, fail])[0]).toMatchObject({
+    result: "flaky",
+    passes: "1/2",
+    toolCalls: 2.5,
+    why: "first",
+  });
+  expect(aggregate([{ ...run, result: "blocked" }])[0]).toMatchObject({
+    result: "blocked",
+    passes: "0/0",
+  });
+  expect(
+    onlyFailed([
+      run,
+      fail,
+      { ...run, agent: "claude" },
+      { ...run, case: 7, result: "unchecked" },
+    ]),
+  ).toEqual(new Set(["6/codex", "7/codex"]));
+});
