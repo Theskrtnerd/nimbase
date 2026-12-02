@@ -111,7 +111,9 @@ Where the product and the infrastructure stand.
 
 ## Later
 
-- Scan a skill on save.
-- Usage tracking.
-- A personal version of a shared skill.
-- Belonging to more than one workspace.
+- Scan skills for security and privacy risks on save.
+- Track skill usage.
+- Create a personal version of a shared skill.
+- Join multiple workspaces with one account.
+- Add Slack integration.
+- Suggest skills from agent traces.
