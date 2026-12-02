@@ -1,12 +1,6 @@
 import { useNavigate } from "react-router";
 import { useState, type ReactNode } from "react";
-import {
-  BookOpen,
-  ChevronsUpDown,
-  Layers,
-  PanelLeft,
-  Search,
-} from "lucide-react";
+import { LifeBuoy, ChevronsUpDown, Layers, PanelLeft } from "lucide-react";
 import { views, workspace } from "../components/app-shell";
 import {
   Sidebar,
@@ -63,9 +57,6 @@ export function PreviewShell({
         <Sidebar>
           <SidebarHeader>
             <img alt="Nimbase" src="/mark.svg" className="mr-auto size-6" />
-            <IconButton aria-label="Search">
-              <Search />
-            </IconButton>
             {toggle}
           </SidebarHeader>
           <SidebarGroup>{links(views)}</SidebarGroup>
@@ -99,9 +90,12 @@ export function PreviewShell({
               Connect an agent
             </SidebarAdd>
           </SidebarGroup>
-          <SidebarFooter>
-            <SidebarItem icon={<BookOpen />}>Docs</SidebarItem>
-            <div className="flex items-center justify-between px-2.5 pt-3">
+          <SidebarFooter className="grid gap-2">
+            <SidebarItem className="text-ink-soft" icon={<LifeBuoy />}>
+              Feedback
+            </SidebarItem>
+            <hr className="border-line-soft" />
+            <div className="flex items-center justify-between px-2.5 py-2">
               <div>
                 Callum Fraser
                 <div className="text-label text-ink-faint">Brackenmoor</div>
