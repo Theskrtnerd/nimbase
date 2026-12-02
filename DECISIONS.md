@@ -55,8 +55,14 @@ Where the product and the infrastructure stand.
 
 - One connector serves every agent: a remote MCP server with OAuth, at `/mcp` on the app's address.
 - The web app has a connect step for each agent, and lists the agents a person has connected. A person can disconnect an agent.
-- Tools: guide, find, use, save, upload link, history, restore, share and report an issue.
-- The connector's opening instructions tell an agent to look for a skill before it starts a task, and name the skills the person can use.
+- Agent-first: what a person can do in the web app, an agent can do through the connector. Signing in, connecting a GitHub repo, exporting or deleting the workspace, deleting an account and disconnecting an agent stay in the web app.
+- 24 tools, each defined once in a single list: the guide; find, use, read, save, upload, history and restore for skills; list, read, save and switch for stacks; delete, share, public link, import from GitHub and update from source for both; workspace and usage; invite, member, team and workspace settings for admins; report an issue.
+- The four people and settings tools are listed only for admins.
+- Reading a skill to edit it does not count as a use. Only following a skill does.
+- Updates are patches: what a call leaves out is kept.
+- The guide has seven topics, loaded one at a time: the core, building a stack, writing skills, sharing, importing, reviewing and local files.
+- The connector's opening instructions tell an agent to look for a skill before it starts a task, name the skills the person can use, and name the stacks that are off for them.
+- Results and errors say the next step, because agents often skip the guide.
 - Every call carries the agent's name, so each change shows who made it.
 - One plugin serves Claude Code, Cursor and Codex. It adds the connector and one built-in skill.
 - Claude gets a link that opens its connector form filled in.
@@ -64,7 +70,7 @@ Where the product and the infrastructure stand.
 ## CLI
 
 - `nimbase` keeps a laptop's skill folders in step with the registry, for coding agents that read skills as files.
-- Commands: login, logout, status, sync and publish.
+- Commands: login, logout, status, sync and publish. Every connector tool is also a command with the same name, read from the server when it runs, so the two cannot drift.
 - Skills are written to `~/.agents/skills` and linked into `~/.claude/skills`.
 - Sync shows what will change and waits for Enter. It never overwrites a local edit.
 - Publish sends a local skill up as a new version. If the team's copy changed since the last sync, it stops unless forced.
@@ -102,6 +108,14 @@ Where the product and the infrastructure stand.
 - Each version carries a one-line save or commit message.
 - Undo and restore bring an earlier version back as a new version.
 - A version holds at most 200 files, 1 MB per file and 4 MB in total.
+
+## Evals
+
+- `pnpm evals` runs 40 use cases against Claude Code on Sonnet 5.5 and Codex on Sol 6.1, headless, on the person's own subscriptions.
+- Each case gets a fresh local server with a seeded, fictional workspace, and one prompt that never names a tool.
+- A case passes on the database state and the agent's tool calls afterwards.
+- `--repeat` reruns each case, so one that passes only some of the time shows as flaky.
+- Runs are sealed from the person's own skills, settings and connectors.
 
 ## Infrastructure
 
