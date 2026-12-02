@@ -54,6 +54,7 @@ test("each connector sees its actor's enabled skills", async () => {
       const list = await call(actor, "find_skills", {}, agent);
       expect(
         list.content[0].text
+          .split("\n\n")[0]
           .split("\n")
           .map((s: string) => s.split(" · ")[0])
           .sort(),
