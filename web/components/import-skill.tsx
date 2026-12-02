@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { z } from "zod";
 
 import { skillName, summary } from "../../shared/skills";
@@ -87,6 +87,40 @@ export function useGitHubPicker() {
     [names, select] = useState<string[]>([]);
   return { url, setUrl, result, setResult, names, select };
 }
+export function SkillChecklistRow({
+  skill,
+  available,
+  busy,
+  checked,
+  onToggle,
+  label,
+}: {
+  skill: { name: string; description: string };
+  available: boolean;
+  busy: boolean;
+  checked: boolean;
+  onToggle: (checked: boolean) => void;
+  label?: ReactNode;
+}) {
+  return (
+    <label className="border-line-soft flex items-start gap-2 border-t py-3">
+      <Checkbox
+        checked={available && checked}
+        disabled={!available || busy}
+        onChange={(e) => onToggle(e.target.checked)}
+      />
+      <span className="min-w-0 flex-1">
+        <span className={available ? "font-mono" : "text-ink-faint font-mono"}>
+          {skill.name}
+        </span>
+        <span className="text-caption text-ink-faint block truncate">
+          {skill.description}
+        </span>
+      </span>
+      {label && <span className="text-label">{label}</span>}
+    </label>
+  );
+}
 export function GitHubPicker({
   picker: { url, setUrl, result, setResult, names, select },
   action,
@@ -171,43 +205,28 @@ export function GitHubPicker({
           </p>
           <div className="max-h-[50dvh] overflow-auto">
             {result.skills.map((s) => (
-              <label
-                className="border-line-soft flex items-start gap-2 border-t py-3"
+              <SkillChecklistRow
                 key={s.folder}
-              >
-                <Checkbox
-                  checked={selectable(s) && names.includes(s.name)}
-                  disabled={!selectable(s) || action.busy}
-                  onChange={(e) =>
-                    select(
-                      e.target.checked
-                        ? [...names, s.name]
-                        : names.filter((n) => n !== s.name),
-                    )
-                  }
-                />
-                <span className="min-w-0 flex-1">
-                  <span
-                    className={
-                      selectable(s) ? "font-mono" : "text-ink-faint font-mono"
-                    }
-                  >
-                    {s.name}
-                  </span>
-                  <span className="text-caption text-ink-faint block truncate">
-                    {s.description}
-                  </span>
-                </span>
-                {s.reason && (
-                  <span className="text-label">
-                    {found && s.reusable
-                      ? "Already here"
-                      : s.reason === "A skill with this name already exists"
-                        ? "Name taken"
-                        : "Invalid SKILL.md"}
-                  </span>
-                )}
-              </label>
+                skill={s}
+                available={selectable(s)}
+                busy={action.busy}
+                checked={names.includes(s.name)}
+                onToggle={(checked) =>
+                  select(
+                    checked
+                      ? [...names, s.name]
+                      : names.filter((n) => n !== s.name),
+                  )
+                }
+                label={
+                  s.reason &&
+                  (found && s.reusable
+                    ? "Already here"
+                    : s.reason === "A skill with this name already exists"
+                      ? "Name taken"
+                      : "Invalid SKILL.md")
+                }
+              />
             ))}
           </div>
         </>

@@ -6,7 +6,7 @@ import {
   useOutletContext,
   useParams,
 } from "react-router";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, Search } from "lucide-react";
 import { z } from "zod";
 import {
   description,
@@ -27,6 +27,7 @@ import { Input } from "../components/ui/input";
 import { Segmented } from "../components/ui/segmented";
 import {
   GitHubPicker,
+  SkillChecklistRow,
   useGitHubPicker,
   type Preview,
 } from "../components/import-skill";
@@ -191,49 +192,122 @@ function AddSkills({
   close: () => void;
 }) {
   const list = useResource("skills", skillList);
-  const [selected, select] = useState(current);
+  const [selected, select] = useState<string[]>([]);
+  const [query, setQuery] = useState("");
   const action = useAction();
+  const editable = list.data?.filter((skill) => skill.access === "edit");
+  const search = query.toLowerCase();
+  const matches = editable?.filter(
+    ({ name, description }) =>
+      name.toLowerCase().includes(search) ||
+      description.toLowerCase().includes(search),
+  );
+  const picks =
+    editable
+      ?.filter((s) => selected.includes(s.name) && !current.includes(s.name))
+      .map((s) => s.name) ?? [];
+  const empty = editable?.length === 0;
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent title="Add skills">
-        <div className="grid max-h-64 gap-1 overflow-auto">
-          {list.data
-            ?.filter((s) => s.access === "edit")
-            .map((s) => (
-              <label className="flex items-center gap-2" key={s.name}>
-                <Input
-                  type="checkbox"
-                  checked={selected.includes(s.name)}
-                  onChange={(e) =>
-                    select(
-                      e.target.checked
-                        ? [...selected, s.name]
-                        : selected.filter((n) => n !== s.name),
-                    )
-                  }
+      <DialogContent title="Add skills" className="max-h-dvh overflow-y-auto">
+        {empty ? (
+          <p className="text-ink-faint grid h-30 place-items-center">
+            No skills you can edit yet.
+          </p>
+        ) : (
+          <>
+            <div className="relative">
+              <Search
+                aria-hidden
+                className="text-ink-faint pointer-events-none absolute top-2 left-3 size-4"
+              />
+              <Input
+                className="w-full pl-9"
+                placeholder="Search skills"
+                aria-label="Search skills"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            <div className="border-line-soft relative border-t">
+              <div className="h-[min(372px,50dvh)] overflow-auto [&>label:first-child]:border-t-0 [&>label:last-child]:mb-10">
+                {matches ? (
+                  matches.length ? (
+                    matches.map((skill) => {
+                      const inStack = current.includes(skill.name);
+                      return (
+                        <SkillChecklistRow
+                          key={skill.name}
+                          skill={skill}
+                          available={!inStack}
+                          busy={action.busy}
+                          checked={selected.includes(skill.name)}
+                          label={
+                            inStack && (
+                              <span className="text-ink-faint">In stack</span>
+                            )
+                          }
+                          onToggle={(checked) =>
+                            select((names) =>
+                              checked
+                                ? [...names, skill.name]
+                                : names.filter((n) => n !== skill.name),
+                            )
+                          }
+                        />
+                      );
+                    })
+                  ) : (
+                    <p className="text-ink-faint grid h-full place-items-center text-center">
+                      No skills match “{query}”.
+                    </p>
+                  )
+                ) : (
+                  !list.error &&
+                  [0, 1, 2].map((i) => (
+                    <div
+                      key={i}
+                      aria-hidden
+                      className="border-line-soft flex items-start gap-2 border-b py-3"
+                    >
+                      <span className="bg-deep size-4 rounded-sm" />
+                      <span className="grid gap-2">
+                        <span className="bg-deep h-3 w-24 rounded" />
+                        <span className="bg-sub h-2 w-48 rounded" />
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+              {!!matches?.length && (
+                <div
+                  aria-hidden
+                  className="from-surface pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-t to-transparent"
                 />
-                {s.name}
-              </label>
-            ))}
-        </div>
-        {(action.error || list.error) && (
-          <p className="text-danger">{action.error || list.error}</p>
+              )}
+            </div>
+          </>
         )}
-        <DialogFooter>
-          <Button
-            variant="primary"
-            disabled={!list.data || action.busy}
-            onClick={() =>
-              action.run(() =>
-                save([
-                  ...current.filter((n) => selected.includes(n)),
-                  ...selected.filter((n) => !current.includes(n)),
-                ]),
-              )
-            }
-          >
-            Save
+        {(action.error || list.error) && (
+          <p className="text-danger" role="alert">
+            {action.error || list.error}
+          </p>
+        )}
+        <DialogFooter className="justify-end gap-2">
+          <Button variant="bare" onClick={close}>
+            {empty ? "Close" : "Cancel"}
           </Button>
+          {!empty && (
+            <Button
+              variant="primary"
+              disabled={!picks.length || action.busy}
+              onClick={() => action.run(() => save([...current, ...picks]))}
+            >
+              {picks.length
+                ? `Add ${picks.length} ${picks.length === 1 ? "skill" : "skills"}`
+                : "Add skills"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -315,6 +389,10 @@ function Detail({ name }: { name: string }) {
     action = useAction();
   const skipped = useLocation().state?.skipped as string[] | undefined;
   const data = detail.data;
+  const editable = (access.data?.level ?? data?.level) === "edit";
+  async function saveSkills(skills: string[]) {
+    detail.setData(await request(path, stack, "PUT", { skills }));
+  }
   return (
     <>
       <PageHeader>
@@ -340,9 +418,11 @@ function Detail({ name }: { name: string }) {
                 {data.skills.length === 1 ? "skill" : "skills"}
               </p>
             </div>
-            {(access.data?.level ?? data.level) === "edit" && (
+            {editable && (
               <>
-                <Button onClick={() => setDialog("add")}>Add skills</Button>
+                <Button disabled={action.busy} onClick={() => setDialog("add")}>
+                  Add skills
+                </Button>
                 <Button
                   variant="primary"
                   disabled={!access.data}
@@ -368,6 +448,11 @@ function Detail({ name }: { name: string }) {
             )}
           </header>
           {access.error && <p className="text-danger">{access.error}</p>}
+          {action.error && !dialog && (
+            <p className="text-danger" role="alert">
+              {action.error}
+            </p>
+          )}
           <Card>
             {data.skills.length ? (
               <Table className="table-fixed">
@@ -375,12 +460,14 @@ function Detail({ name }: { name: string }) {
                   <col className="w-56 max-lg:w-44" />
                   <col />
                   <col className="w-20" />
+                  {editable && <col className="w-14" />}
                 </colgroup>
                 <thead>
                   <TableHeaderRow>
                     {["Name", "Description", "Version"].map((label) => (
                       <TableHead key={label}>{label}</TableHead>
                     ))}
+                    {editable && <TableHead aria-label="Skill actions" />}
                   </TableHeaderRow>
                 </thead>
                 <tbody>
@@ -399,6 +486,38 @@ function Detail({ name }: { name: string }) {
                         {s.description}
                       </TableCell>
                       <TableCell>v{s.version}</TableCell>
+                      {editable && (
+                        <TableCell onClick={(e) => e.stopPropagation()}>
+                          <Menu>
+                            <MenuTrigger asChild>
+                              <IconButton
+                                disabled={action.busy}
+                                aria-label={"Actions for " + s.name}
+                              >
+                                <Ellipsis />
+                              </IconButton>
+                            </MenuTrigger>
+                            <MenuContent>
+                              <MenuItem
+                                danger
+                                onSelect={() =>
+                                  void action.run(() =>
+                                    saveSkills(
+                                      data.skills
+                                        .filter(
+                                          (skill) => skill.name !== s.name,
+                                        )
+                                        .map((skill) => skill.name),
+                                    ),
+                                  )
+                                }
+                              >
+                                Remove from stack
+                              </MenuItem>
+                            </MenuContent>
+                          </Menu>
+                        </TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </tbody>
@@ -412,7 +531,7 @@ function Detail({ name }: { name: string }) {
               current={data.skills.map((s) => s.name)}
               close={close}
               save={async (skills) => {
-                detail.setData(await request(path, stack, "PUT", { skills }));
+                await saveSkills(skills);
                 close();
               }}
             />

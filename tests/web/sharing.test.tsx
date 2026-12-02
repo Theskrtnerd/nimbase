@@ -524,8 +524,8 @@ test("creates a stack, adds skills, shares it and deletes it", async () => {
     screen.getByRole("link", { name: "bundle", current: "page" }),
   ).toBeTruthy();
   await user.click(await button("Add skills"));
-  await user.click(await screen.findByLabelText("review"));
-  await user.click(await button("Save"));
+  await user.click(await screen.findByRole("checkbox", { name: /review/ }));
+  await user.click(await button("Add 1 skill"));
   await screen.findByRole("row", { name: /review/ });
   expect(fetch).toHaveBeenCalledWith(
     "/api/stacks/bundle",
@@ -550,6 +550,62 @@ test("creates a stack, adds skills, shares it and deletes it", async () => {
     "/api/stacks/bundle",
     expect.objectContaining({ method: "DELETE" }),
   );
+});
+test("filters additions and preserves stack and checklist order", async () => {
+  const skills = ["alpha", "beta", "gamma", "delta"].map((name) => ({
+    ...detail,
+    name,
+    description: name === "delta" ? "Find this entry" : "Example skill",
+    access: "edit",
+  }));
+  const initial = { ...bundle, skills: [skills[2], skills[0]] };
+  const { user, fetch, routes } = open("/stacks/bundle", {
+    skills,
+    "stacks/bundle": initial,
+    "stacks/bundle/access": permission,
+    "PUT stacks/bundle": { ...bundle, skills },
+  });
+  await user.click(await button("Add skills"));
+  const dialog = within(await screen.findByRole("dialog"));
+  const existing = await dialog.findByRole<HTMLInputElement>("checkbox", {
+    name: /gamma/,
+  });
+  expect(existing.disabled).toBe(true);
+  expect(existing.checked).toBe(false);
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", { name: "Add skills" })
+      .disabled,
+  ).toBe(true);
+  const search = dialog.getByRole("textbox");
+  await user.type(search, "FIND");
+  expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
+  await user.click(dialog.getByRole("checkbox", { name: /delta/ }));
+  await user.clear(search);
+  await user.click(dialog.getByRole("checkbox", { name: /beta/ }));
+  await user.click(dialog.getByRole("button", { name: "Add 2 skills" }));
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/stacks/bundle",
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ skills: ["gamma", "alpha", "beta", "delta"] }),
+    }),
+  );
+  routes["PUT stacks/bundle"] = {
+    ...bundle,
+    skills: skills.filter((s) => s.name !== "beta"),
+  };
+  await user.click(await button("Actions for beta"));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Remove from stack" }),
+  );
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/stacks/bundle",
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ skills: ["alpha", "gamma", "delta"] }),
+    }),
+  );
+  expect(screen.queryByRole("row", { name: /beta/ })).toBeNull();
 });
 test("opens a use-only stack from the sidebar", async () => {
   const { user } = open("/", {
