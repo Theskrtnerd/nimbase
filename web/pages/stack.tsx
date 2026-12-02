@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { Link, useNavigate, useOutletContext, useParams } from "react-router";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useOutletContext,
+  useParams,
+} from "react-router";
 import { Ellipsis } from "lucide-react";
 import { z } from "zod";
 import {
@@ -18,6 +24,12 @@ import { Button } from "../components/ui/button";
 import { IconButton } from "../components/ui/icon-button";
 import { Dialog, DialogContent, DialogFooter } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
+import { Segmented } from "../components/ui/segmented";
+import {
+  GitHubPicker,
+  useGitHubPicker,
+  type Preview,
+} from "../components/import-skill";
 import {
   Menu,
   MenuContent,
@@ -40,6 +52,16 @@ const stack = z.object({
   canDelete: z.boolean(),
   skills: skillList,
 });
+function defaultName({ repo, folder }: Preview) {
+  return (
+    (folder.split("/").at(-1) || repo.split("/").at(-1) || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64)
+      .replace(/-+$/, "") || "stack"
+  );
+}
 export function NewStack({
   close,
   refresh,
@@ -48,60 +70,113 @@ export function NewStack({
   refresh: () => void;
 }) {
   const [name, setName] = useState(""),
-    [description, setDescription] = useState("");
+    [description, setDescription] = useState(""),
+    [mode, setMode] = useState("Empty");
   const action = useAction(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    picker = useGitHubPicker();
+  const github = mode === "From GitHub";
+  const error = action.error && (
+    <p className="text-danger" role="alert">
+      {action.error}
+    </p>
+  );
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent title="New stack">
-        <form
-          className="grid gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void action.run(async () => {
-              const result = await request("stacks", stack, "POST", {
-                name,
-                description,
+      <DialogContent title="New stack" className="max-h-dvh overflow-y-auto">
+        <Segmented
+          aria-label="Start"
+          className="self-start"
+          options={["Empty", "From GitHub"]}
+          value={mode}
+          disabled={action.busy}
+          onValueChange={setMode}
+        />
+        {github && (
+          <GitHubPicker
+            picker={picker}
+            action={action}
+            found={(data) => {
+              setName(defaultName(data));
+              setDescription("Skills from " + data.repo);
+            }}
+          />
+        )}
+        {github && !picker.result ? (
+          error
+        ) : (
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void action.run(async () => {
+                let skipped: string[] = [];
+                let created: string;
+                if (github) {
+                  const result = await request(
+                    "imports/github",
+                    z.object({
+                      stack: skillName,
+                      skipped: z.array(z.string()),
+                    }),
+                    "POST",
+                    {
+                      url: picker.url,
+                      names: picker.names,
+                      stack: { name, description },
+                    },
+                  );
+                  created = result.stack;
+                  skipped = result.skipped;
+                } else {
+                  created = (
+                    await request("stacks", stack, "POST", {
+                      name,
+                      description,
+                    })
+                  ).name;
+                }
+                refresh();
+                close();
+                navigate("/stacks/" + created, { state: { skipped } });
               });
-              refresh();
-              close();
-              navigate("/stacks/" + result.name);
-            });
-          }}
-        >
-          <label className="grid gap-1.5">
-            <span className="text-label font-medium">Name</span>
-            <Input
-              mono
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <label className="grid gap-1.5">
-            <span className="text-label font-medium">Description</span>
-            <Input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </label>
-          {action.error && (
-            <p className="text-danger" role="alert">
-              {action.error}
-            </p>
-          )}
-          <DialogFooter className="justify-end gap-2">
-            <Button disabled={action.busy} variant="bare" onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              type="submit"
-              disabled={action.busy || !name || !description}
-            >
-              {action.busy ? "Creating…" : "Create"}
-            </Button>
-          </DialogFooter>
-        </form>
+            }}
+          >
+            <label className="grid gap-1.5">
+              <span className="text-label font-medium">Name</span>
+              <Input
+                mono
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label className="grid gap-1.5">
+              <span className="text-label font-medium">Description</span>
+              <Input
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </label>
+            {error}
+            <DialogFooter className="justify-end gap-2">
+              <Button disabled={action.busy} variant="bare" onClick={close}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                type="submit"
+                disabled={
+                  action.busy ||
+                  !name ||
+                  !description ||
+                  (github && !picker.names.length)
+                }
+              >
+                {action.busy ? "Creating…" : "Create"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -238,6 +313,7 @@ function Detail({ name }: { name: string }) {
   const close = () => setDialog("");
   const navigate = useNavigate(),
     action = useAction();
+  const skipped = useLocation().state?.skipped as string[] | undefined;
   const data = detail.data;
   return (
     <>
@@ -250,6 +326,11 @@ function Detail({ name }: { name: string }) {
       {detail.error && <p className="text-danger">{detail.error}</p>}
       {data && (
         <section className="px-6 py-5">
+          {!!skipped?.length && (
+            <p role="status" className="mb-4">
+              Skipped: {skipped.join(" ")}
+            </p>
+          )}
           <header className="mb-5 flex items-center gap-2">
             <div className="flex-1">
               <h1 className="text-title font-mono font-semibold">{name}</h1>

@@ -538,3 +538,141 @@ test("previews, imports and updates editable private skills from a public archiv
     ).toBe(400);
   expect((await preview(url)).status).toBe(429);
 });
+
+test("creates stacks from a public archive and reuses imported skills", async () => {
+  const owner = await person("Ash Brook", "brook@pine.example"),
+    member = await person("Rue Hollow", "hollow@pine.example");
+  const ws = await (
+    await owner.request("workspaces", "POST", { name: "Pine" })
+  ).json();
+  await db.client
+    .insert(membership)
+    .values({ userId: member.userId, workspaceId: ws.id, role: "member" });
+  const server = createApp(db, auth, null, async () => {
+    const base = "kit-main/",
+      doc = (name: string) =>
+        "---\nname: " + name + "\ndescription: Kit\n---\nBody";
+    return new Response(
+      gzipTar([
+        ["pax", "52 comment=" + "3".repeat(40) + "\n", "g"],
+        [base, "", "5"],
+        [base + "alpha/SKILL.md", doc("alpha")],
+        [base + "beta/SKILL.md", doc("beta")],
+        [base + "other/SKILL.md", doc("other")],
+        [base + "fresh/SKILL.md", doc("fresh")],
+        [base + "ash/SKILL.md", doc("ash")],
+      ]),
+    );
+  });
+  const post = (path: string, body: unknown, cookie = owner.cookie) =>
+    server.request("/api/" + path, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const url = "pine/kit",
+    stack = (name: string) => ({ name, description: "Kit" }),
+    skills = async (who: typeof owner, name: string) =>
+      (await (await who.request("stacks/" + name)).json()).skills.map(
+        (s: { name: string }) => s.name,
+      );
+  await owner.request("skills", "POST", {
+    name: "other",
+    description: "Unrelated",
+    instructions: "Mine",
+  });
+  expect(
+    await (
+      await post("imports/github", {
+        url,
+        names: ["beta", "alpha", "other"],
+        stack: stack("kit"),
+      })
+    ).json(),
+  ).toEqual({
+    imported: ["alpha", "beta"],
+    skipped: ["other: A skill with this name already exists"],
+    stack: "kit",
+  });
+  expect(await skills(owner, "kit")).toEqual(["alpha", "beta"]);
+  const preview = await (await post("imports/github/preview", { url })).json();
+  expect(preview.skills).toMatchObject([
+    { name: "alpha", reason: expect.any(String), reusable: true },
+    { name: "ash" },
+    { name: "beta", reason: expect.any(String), reusable: true },
+    { name: "fresh" },
+    { name: "other", reason: expect.any(String) },
+  ]);
+  expect(preview.skills[3].reusable).toBeUndefined();
+  expect(preview.skills[4].reusable).toBeUndefined();
+  expect(
+    await (
+      await post("imports/github", {
+        url,
+        names: ["beta", "ash", "alpha", "other"],
+        stack: stack("again"),
+      })
+    ).json(),
+  ).toEqual({
+    imported: ["ash"],
+    skipped: ["other: A skill with this name already exists"],
+    stack: "again",
+  });
+  expect(await skills(owner, "again")).toEqual(["alpha", "ash", "beta"]);
+  expect(await (await owner.request("skills/alpha")).json()).toMatchObject({
+    version: 1,
+  });
+  expect(await (await owner.request("skills/other")).json()).toMatchObject({
+    description: "Unrelated",
+  });
+  const clash = await post("imports/github", {
+    url,
+    names: ["fresh"],
+    stack: stack("kit"),
+  });
+  expect(clash.status).toBe(409);
+  expect(await clash.json()).toEqual({ message: "Choose another stack name." });
+  expect((await owner.request("skills/fresh")).status).toBe(404);
+  expect(await skills(owner, "kit")).toEqual(["alpha", "beta"]);
+  expect(
+    (
+      await owner.request("skills/alpha/access", "PUT", {
+        grants: [{ kind: "user", id: member.userId, level: "use" }],
+      })
+    ).status,
+  ).toBe(200);
+  const seen = await (
+    await post("imports/github/preview", { url }, member.cookie)
+  ).json();
+  expect(seen.skills.filter((s: { reusable?: boolean }) => s.reusable)).toEqual(
+    [],
+  );
+  expect(
+    await (
+      await post(
+        "imports/github",
+        { url, names: ["alpha", "beta"], stack: stack("mine") },
+        member.cookie,
+      )
+    ).json(),
+  ).toEqual({
+    imported: [],
+    skipped: [
+      "alpha: A skill with this name already exists",
+      "beta: A skill with this name already exists",
+    ],
+    stack: "mine",
+  });
+  expect(await skills(member, "mine")).toEqual([]);
+  expect(
+    await (await post("imports/github", { url, names: ["alpha"] })).json(),
+  ).toEqual({
+    imported: [],
+    skipped: ["alpha: A skill with this name already exists"],
+  });
+  expect(await (await owner.request("stacks")).json()).toMatchObject([
+    { name: "again" },
+    { name: "kit" },
+    { name: "mine" },
+  ]);
+});

@@ -76,9 +76,145 @@ const preview = z.object({
       name: z.string(),
       description: z.string(),
       reason: z.string().optional(),
+      reusable: z.boolean().optional(),
     }),
   ),
 });
+export type Preview = z.infer<typeof preview>;
+export function useGitHubPicker() {
+  const [url, setUrl] = useState(""),
+    [result, setResult] = useState<Preview>(),
+    [names, select] = useState<string[]>([]);
+  return { url, setUrl, result, setResult, names, select };
+}
+export function GitHubPicker({
+  picker: { url, setUrl, result, setResult, names, select },
+  action,
+  found,
+}: {
+  picker: ReturnType<typeof useGitHubPicker>;
+  action: ReturnType<typeof useAction>;
+  found?: (data: Preview) => void;
+}) {
+  const selectable = (s: Preview["skills"][number]) =>
+    !s.reason || (!!found && !!s.reusable);
+  return (
+    <>
+      {!result && (
+        <form
+          className="grid gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void action.run(async () => {
+              const data = await request(
+                "imports/github/preview",
+                preview,
+                "POST",
+                { url },
+              );
+              const ready = data.skills.filter(selectable);
+              setResult(data);
+              select(
+                found
+                  ? ready.map((s) => s.name)
+                  : ready.length === 1
+                    ? [ready[0].name]
+                    : [],
+              );
+              found?.(data);
+            });
+          }}
+        >
+          <label htmlFor="github-link">Public GitHub link</label>
+          <div className="flex gap-2">
+            <Input
+              id="github-link"
+              className="min-w-0 flex-1"
+              placeholder="github.com/owner/repo or a folder link"
+              value={url}
+              disabled={action.busy}
+              onChange={(e) => {
+                setUrl(e.target.value);
+                setResult(undefined);
+              }}
+            />
+            <Button
+              variant="primary"
+              type="submit"
+              disabled={!url || action.busy}
+            >
+              Find skills
+            </Button>
+          </div>
+        </form>
+      )}
+      {result && (
+        <>
+          <div className="bg-sub rounded-control flex items-center gap-2 px-3 py-2">
+            <GitHubMark />
+            <span className="font-mono">{result.repo}</span>
+            <span className="text-ink-faint truncate">
+              {result.folder || (result.ref !== "HEAD" && result.ref)}
+            </span>
+            <Button
+              className="ml-auto shrink-0"
+              variant="bare"
+              disabled={action.busy}
+              onClick={() => setResult(undefined)}
+            >
+              Change link
+            </Button>
+          </div>
+          <p className="text-caption text-ink-faint">
+            {result.skills.length}{" "}
+            {result.skills.length === 1 ? "skill" : "skills"} found
+          </p>
+          <div className="max-h-[50dvh] overflow-auto">
+            {result.skills.map((s) => (
+              <label
+                className="border-line-soft flex items-start gap-2 border-t py-3"
+                key={s.folder}
+              >
+                <Checkbox
+                  checked={selectable(s) && names.includes(s.name)}
+                  disabled={!selectable(s) || action.busy}
+                  onChange={(e) =>
+                    select(
+                      e.target.checked
+                        ? [...names, s.name]
+                        : names.filter((n) => n !== s.name),
+                    )
+                  }
+                />
+                <span className="min-w-0 flex-1">
+                  <span
+                    className={
+                      selectable(s) ? "font-mono" : "text-ink-faint font-mono"
+                    }
+                  >
+                    {s.name}
+                  </span>
+                  <span className="text-caption text-ink-faint block truncate">
+                    {s.description}
+                  </span>
+                </span>
+                {s.reason && (
+                  <span className="text-label">
+                    {found && s.reusable
+                      ? "Already here"
+                      : s.reason === "A skill with this name already exists"
+                        ? "Name taken"
+                        : "Invalid SKILL.md"}
+                  </span>
+                )}
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
 export function ImportSkill({
   close,
   saved,
@@ -86,9 +222,8 @@ export function ImportSkill({
   close: () => void;
   saved: (message: string) => void;
 }) {
-  const [url, setUrl] = useState(""),
-    [result, setResult] = useState<z.infer<typeof preview>>(),
-    [names, select] = useState<string[]>([]);
+  const picker = useGitHubPicker(),
+    { url, result, names } = picker;
   const action = useAction();
   return (
     <Dialog
@@ -98,109 +233,7 @@ export function ImportSkill({
       }}
     >
       <DialogContent title="Import from GitHub">
-        {!result && (
-          <form
-            className="grid gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void action.run(async () => {
-                const data = await request(
-                  "imports/github/preview",
-                  preview,
-                  "POST",
-                  { url },
-                );
-                const ready = data.skills.filter((s) => !s.reason);
-                setResult(data);
-                select(ready.length === 1 ? [ready[0].name] : []);
-              });
-            }}
-          >
-            <label htmlFor="github-link">Public GitHub link</label>
-            <div className="flex gap-2">
-              <Input
-                id="github-link"
-                className="min-w-0 flex-1"
-                placeholder="github.com/owner/repo or a folder link"
-                value={url}
-                disabled={action.busy}
-                onChange={(e) => {
-                  setUrl(e.target.value);
-                  setResult(undefined);
-                }}
-              />
-              <Button
-                variant="primary"
-                type="submit"
-                disabled={!url || action.busy}
-              >
-                Find skills
-              </Button>
-            </div>
-          </form>
-        )}
-        {result && (
-          <>
-            <div className="bg-sub rounded-control flex items-center gap-2 px-3 py-2">
-              <GitHubMark />
-              <span className="font-mono">{result.repo}</span>
-              <span className="text-ink-faint truncate">
-                {result.folder || (result.ref !== "HEAD" && result.ref)}
-              </span>
-              <Button
-                className="ml-auto shrink-0"
-                variant="bare"
-                disabled={action.busy}
-                onClick={() => setResult(undefined)}
-              >
-                Change link
-              </Button>
-            </div>
-            <p className="text-caption text-ink-faint">
-              {result.skills.length}{" "}
-              {result.skills.length === 1 ? "skill" : "skills"} found
-            </p>
-            <div className="max-h-[50dvh] overflow-auto">
-              {result.skills.map((s) => (
-                <label
-                  className="border-line-soft flex items-start gap-2 border-t py-3"
-                  key={s.folder}
-                >
-                  <Checkbox
-                    checked={!s.reason && names.includes(s.name)}
-                    disabled={!!s.reason || action.busy}
-                    onChange={(e) =>
-                      select(
-                        e.target.checked
-                          ? [...names, s.name]
-                          : names.filter((n) => n !== s.name),
-                      )
-                    }
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span
-                      className={
-                        s.reason ? "text-ink-faint font-mono" : "font-mono"
-                      }
-                    >
-                      {s.name}
-                    </span>
-                    <span className="text-caption text-ink-faint block truncate">
-                      {s.description}
-                    </span>
-                  </span>
-                  {s.reason && (
-                    <span className="text-label">
-                      {s.reason === "A skill with this name already exists"
-                        ? "Name taken"
-                        : "Invalid SKILL.md"}
-                    </span>
-                  )}
-                </label>
-              ))}
-            </div>
-          </>
-        )}
+        <GitHubPicker picker={picker} action={action} />
         {action.error && (
           <p role="alert" className="text-danger">
             {action.error}

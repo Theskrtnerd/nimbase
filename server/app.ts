@@ -1164,30 +1164,69 @@ export function createApp(
       return c.json({ message: "Try again in a minute." }, 429);
     await next();
   });
+  const stackInput = api.createSkill.pick({ name: true, description: true });
+  async function createStack(
+    tx: Db,
+    a: Access,
+    input: z.infer<typeof stackInput>,
+  ) {
+    await access(tx, a, stack);
+    const [row] = await tx
+      .insert(stack)
+      .values({ ...input, workspaceId: a.workspaceId, createdBy: a.userId })
+      .onConflictDoNothing()
+      .returning({
+        id: stack.id,
+        name: stack.name,
+        description: stack.description,
+      });
+    if (!row) throw new SkillError(409, "Choose another stack name.");
+    return row;
+  }
   for (const preview of [true, false])
     app.post("/api/imports/github" + (preview ? "/preview" : ""), async (c) => {
-      const { url, names } = await body(
+      const input = await body(
         c,
         z.object({
           url: z.string(),
           names: preview ? z.array(z.string()).optional() : z.array(z.string()),
+          stack: stackInput.optional(),
         }),
       );
+      const { url, names } = input;
       const archive = await publicArchive(url, fetcher),
         a = c.get("access");
       return db.transaction(async (tx) => {
         await lockWorkspace(tx, a.workspaceId);
-        await access(tx, a);
-        const taken = new Set(
-          (
-            await tx
-              .select({ name: skill.name })
-              .from(skill)
-              .where(eq(skill.workspaceId, a.workspaceId))
-          ).map((s) => s.name),
+        const policy = await access(tx, a);
+        const created =
+          !preview && input.stack
+            ? await createStack(tx, a, input.stack)
+            : undefined;
+        const existing = await tx
+          .select({
+            id: skill.id,
+            name: skill.name,
+            originUrl: skill.originUrl,
+            level: policy.fields.access,
+          })
+          .from(skill)
+          .where(
+            and(
+              eq(skill.workspaceId, a.workspaceId),
+              inArray(
+                skill.name,
+                archive.skills.map((item) => item.name),
+              ),
+            ),
+          );
+        const taken = new Set(existing.map((s) => s.name));
+        const editable = new Map(
+          existing.filter((s) => s.level === "edit").map((s) => [s.name, s]),
         );
         const imported: string[] = [],
           skipped: string[] = [],
+          members: string[] = [],
           skills = [];
         for (const item of archive.skills) {
           const { name, folder, description } = item;
@@ -1196,15 +1235,22 @@ export function createApp(
             (taken.has(name)
               ? "A skill with this name already exists"
               : undefined);
+          const match = editable.get(name);
+          const reusable = !item.reason && match?.originUrl === item.url;
           skills.push({
             name,
             folder,
             description,
             reason,
+            reusable: reusable || undefined,
             skipped: item.skipped,
           });
           if (!reason) taken.add(name);
           if (preview || !names?.includes(name)) continue;
+          if (reusable && created) {
+            members.push(match.id);
+            continue;
+          }
           if (reason) {
             skipped.push(name + ": " + reason);
             continue;
@@ -1214,18 +1260,29 @@ export function createApp(
             files: item.files,
             message: "Import from " + archive.repo,
           });
-          await tx
+          const [added] = await tx
             .update(skill)
             .set({ originUrl: item.url, originSha: archive.sha })
             .where(
               and(eq(skill.workspaceId, a.workspaceId), eq(skill.name, name)),
-            );
+            )
+            .returning({ id: skill.id });
           imported.push(name);
+          members.push(added.id);
           skipped.push(...item.skipped);
         }
         for (const name of names ?? [])
           if (!skills.some((s) => s.name === name))
             skipped.push(name + ": Skill not found.");
+        if (created && members.length) {
+          await tx.insert(stackSkill).values(
+            members.map((skillId, position) => ({
+              stackId: created.id,
+              skillId,
+              position,
+            })),
+          );
+        }
         return c.json(
           preview
             ? {
@@ -1235,7 +1292,7 @@ export function createApp(
                 sha: archive.sha,
                 skills,
               }
-            : { imported, skipped },
+            : { imported, skipped, stack: created?.name },
         );
       });
     });
@@ -1535,22 +1592,19 @@ export function createApp(
     ),
   );
   app.post("/api/stacks", async (c) => {
-    const input = await body(
-        c,
-        api.createSkill.pick({ name: true, description: true }),
-      ),
+    const input = await body(c, stackInput),
       a = c.get("access");
     return c.json(
       await db.transaction(async (tx) => {
         await lockWorkspace(tx, a.workspaceId);
-        await access(tx, a, stack);
-        const [row] = await tx
-          .insert(stack)
-          .values({ ...input, workspaceId: a.workspaceId, createdBy: a.userId })
-          .onConflictDoNothing()
-          .returning({ name: stack.name, description: stack.description });
-        if (!row) throw new SkillError(409, "Choose another stack name.");
-        return { ...row, level: "edit", canDelete: true, skills: [] };
+        const { name, description } = await createStack(tx, a, input);
+        return {
+          name,
+          description,
+          level: "edit",
+          canDelete: true,
+          skills: [],
+        };
       }),
       201,
     );
