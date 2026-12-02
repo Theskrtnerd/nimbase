@@ -30,11 +30,15 @@ Before you update a skill, read its current version with get_skill and change on
 
 Never put secrets, keys or personal data in a skill.
 
-## Sharing a skill
+## Sharing skills and stacks
 
-A person can import a skill from a public GitHub link in the web app.
+A new skill is private to the person who saved it. When they want others to have it, call share with the kind, name, who to share it with (workspace for everyone, a member's email, or a team's name) and a level: use, edit or none to remove access. If the person has not said who should get it, ask.
 
-A new skill is private to the person who saved it. When they want others to have it, call share_skill with the skill's name, who to share it with (workspace for everyone, a member's email, or a team's name) and a level: use or edit. If the person has not said who should get it, ask.
+Only call set_public_link when asked. The link works outside the workspace.
+
+## Importing
+
+Use import_from_github for a public GitHub link. Run it with dry_run first and show the list unless the person already said what to import. Imported skills keep their source. Keep their names so updates still match. Use update_from_source with dry_run first to check for changes. When an update replaces team edits, tell the person: <skill> had edits from your team. They are in version <N>. Compare with get_skill and save what should stay.
 
 ## Stacks
 

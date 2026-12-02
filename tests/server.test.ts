@@ -317,14 +317,17 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     "get_stack",
     "get_usage",
     "get_workspace",
+    "import_from_github",
     "list_stacks",
     "report_issue",
     "restore_skill",
     "save_skill",
     "save_stack",
+    "set_public_link",
     "set_stack_on",
-    "share_skill",
+    "share",
     "skill_history",
+    "update_from_source",
     "upload_link",
     "use_skill",
   ]);
@@ -442,7 +445,8 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   ).toBe(true);
   expect(
     (
-      await call("share_skill", {
+      await call("share", {
+        kind: "skill",
         name: "draft",
         with: "workspace",
         level: "use",
@@ -452,7 +456,8 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
   for (const target of ["Absent", "absent@fenmere.example"])
     expect(
       (
-        await call("share_skill", {
+        await call("share", {
+          kind: "skill",
           name: "draft",
           with: target,
           level: "edit",
@@ -1132,7 +1137,8 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
   ).toBe(true);
   expect(
     (
-      await tool("share_skill", {
+      await tool("share", {
+        kind: "skill",
         name: "guide",
         with: "workspace",
         level: "edit",
@@ -1169,8 +1175,14 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     ["Support", "use"],
   ]) {
     expect(
-      (await tool("share_skill", { name: "guide", with: target, level }))
-        .isError,
+      (
+        await tool("share", {
+          kind: "skill",
+          name: "guide",
+          with: target,
+          level,
+        })
+      ).isError,
     ).toBeFalsy();
   }
   expect(await (await creator.request(accessPath)).json()).toMatchObject({

@@ -7,6 +7,7 @@ export type Context = {
   access: Access;
   agent: string;
   origin: string;
+  fetcher?: typeof fetch;
   secret: string;
   sender: Sender | null;
 };

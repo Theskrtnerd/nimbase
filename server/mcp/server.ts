@@ -13,6 +13,7 @@ export async function handleMcp(
   origin: string,
   secret: string,
   sender: Sender | null,
+  fetcher: typeof fetch = fetch,
 ) {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -91,7 +92,7 @@ export async function handleMcp(
       },
       (input: Record<string, unknown>) =>
         run((access) =>
-          op.run({ db, access, agent, origin, secret, sender }, input),
+          op.run({ db, access, agent, origin, secret, sender, fetcher }, input),
         ),
     );
   }
