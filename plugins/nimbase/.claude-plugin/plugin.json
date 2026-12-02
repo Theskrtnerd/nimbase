@@ -6,6 +6,9 @@
     "name": "Nimbase"
   },
   "homepage": "https://skills.nimbase.ai",
+  "repository": "https://github.com/Theskrtnerd/nimbase",
+  "documentationUrl": "https://github.com/Theskrtnerd/nimbase#readme",
+  "supportUrl": "https://nimbase.ai/support",
   "privacyPolicyUrl": "https://nimbase.ai/privacy",
   "license": "AGPL-3.0-only",
   "keywords": ["skills", "team", "registry", "mcp"],
