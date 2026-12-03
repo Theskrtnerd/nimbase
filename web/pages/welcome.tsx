@@ -31,7 +31,7 @@ function Agent({ next }: { next: (connected: boolean) => void }) {
   const latest = data?.[0];
   return (
     <>
-      <AgentChooser responsive />
+      <AgentChooser />
       <div className="flex items-center justify-end gap-3">
         {latest && (
           <p role="status" className="mr-auto">

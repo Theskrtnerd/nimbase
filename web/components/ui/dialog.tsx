@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { cn } from "../../lib/cn";
 import { Dialog as R } from "radix-ui";
-import { X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { IconButton } from "./icon-button";
 
 export const Dialog = R.Root;
@@ -11,12 +11,14 @@ export function DialogContent({
   children,
   size,
   showClose = true,
+  onBack,
   className,
   ...props
 }: ComponentProps<typeof R.Content> & {
   title: string;
   size?: "wide";
   showClose?: boolean;
+  onBack?: () => void;
 }) {
   return (
     <R.Portal>
@@ -41,7 +43,19 @@ export function DialogContent({
         {...props}
       >
         <header className="flex items-center justify-between">
-          <R.Title className="text-lead font-medium">{title}</R.Title>
+          <div className="flex items-center gap-2">
+            {onBack && (
+              <IconButton aria-label="Back" onClick={onBack}>
+                <ArrowLeft />
+              </IconButton>
+            )}
+            <R.Title
+              tabIndex={-1}
+              className="text-lead font-medium focus:outline-none"
+            >
+              {title}
+            </R.Title>
+          </div>
           {showClose && (
             <R.Close asChild>
               <IconButton aria-label="Close">

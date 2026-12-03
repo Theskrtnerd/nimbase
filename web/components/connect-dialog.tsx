@@ -1,9 +1,17 @@
-import { createContext, useEffect, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import {
+  createContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ArrowLeft, ArrowUpRight, Check, ChevronRight } from "lucide-react";
 import { agents } from "../../shared/skills";
 import { request } from "../lib/api";
 import { AgentLogo } from "./agent-logos";
 import { Button } from "./ui/button";
+import { Card } from "./ui/card";
+import { IconButton } from "./ui/icon-button";
 import { CommandBlock } from "./ui/command-block";
 import { Dialog, DialogContent, DialogFooter } from "./ui/dialog";
 
@@ -11,34 +19,48 @@ export const ConnectAgent = createContext<(() => void) | null>(null);
 
 const options = [
   ["Claude", "Web, desktop and mobile"],
-  ["Cursor", "Connect from your editor"],
-  ["ChatGPT", "In your browser"],
-  ["Claude Code", "From your terminal"],
-  ["Codex", "CLI and desktop"],
+  ["Cursor", "Add Nimbase to Cursor"],
+  ["ChatGPT", "Connect in your browser"],
+  ["Claude Code", "Connect from your terminal"],
+  ["Codex", "Connect from your terminal"],
   ["Other agent", "Any MCP client"],
 ] as const;
 type Agent = (typeof options)[number][0];
 
-function ConnectionStatus() {
-  const [connected, setConnected] = useState("");
-  const [error, setError] = useState(false);
+function matchesAgent(name: string, agent: Agent): boolean {
+  const normalized = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (agent === "Other agent")
+    return !options.some(
+      ([option]) => option !== "Other agent" && matchesAgent(name, option),
+    );
+  if (agent === "Claude" && normalized.startsWith("claudecode")) return false;
+  return normalized.startsWith(agent.toLowerCase().replace(/[^a-z0-9]/g, ""));
+}
+
+function useConnection(agent: Agent) {
+  const [started] = useState(() => Date.now());
+  const [state, setState] = useState<"waiting" | "connected" | "error">(
+    "waiting",
+  );
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    const started = Date.now();
     let active = true;
     let pending = false;
+    let confirmed = false;
     const refresh = async () => {
-      if (pending) return;
+      if (pending || confirmed) return;
       pending = true;
       try {
         const data = await request("agents", agents);
         if (!active) return;
-        setError(false);
-        const latest = data.find(
-          (agent) => Date.parse(agent.lastUsedAt) >= started,
+        confirmed = data.some(
+          (connection) =>
+            matchesAgent(connection.name, agent) &&
+            Date.parse(connection.lastUsedAt) >= started,
         );
-        if (latest) setConnected(latest.name);
+        setState(confirmed ? "connected" : "waiting");
       } catch {
-        if (active) setError(true);
+        if (active) setState("error");
       } finally {
         pending = false;
       }
@@ -51,144 +73,227 @@ function ConnectionStatus() {
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, []);
-  return (
-    <p role="status" className="text-label text-ink-soft">
-      {connected
-        ? connected + " connected"
-        : error
-          ? "Can't check the connection. Retrying…"
-          : "Waiting for agent activity…"}
-    </p>
-  );
+  }, [agent, started, revision]);
+  return { state, retry: () => setRevision((value) => value + 1) };
 }
 
-function AgentSetup({ agent }: { agent: Agent }) {
-  const address = window.location.origin + "/mcp";
-  const commands: Partial<Record<Agent, string>> = {
-    "Claude Code":
-      "claude mcp add --scope user --transport http nimbase " + address,
-    Codex: "codex mcp add nimbase --url " + address,
-  };
-  const links: Partial<Record<Agent, [string, string]>> = {
-    Claude: [
-      "Add to Claude",
-      "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nimbase&connectorUrl=" +
-        encodeURIComponent(address),
-    ],
-    ChatGPT: ["Open ChatGPT", "https://chatgpt.com/plugins"],
-    Cursor: [
-      "Add to Cursor",
-      "cursor://anysphere.cursor-deeplink/mcp/install?name=nimbase&config=" +
-        encodeURIComponent(btoa(JSON.stringify({ url: address }))),
-    ],
-  };
-  const link = links[agent];
-  const guidance: Record<Agent, string> = {
-    Claude:
-      "Confirm the prefilled connector in Claude, then connect and approve access to Nimbase.",
-    Cursor: "Confirm the installation in Cursor, then sign in to Nimbase.",
-    ChatGPT:
-      "Open Plugins, choose Add, then Add custom MCP server. Paste this address and create the plugin. In a new chat, type @ and pick Nimbase.",
-    "Claude Code":
-      "Run this command once. Then open Claude Code, type /mcp, choose Nimbase and sign in.",
-    Codex:
-      "Run these commands to add Nimbase and approve access in your browser.",
-    "Other agent": "Add this address as a remote MCP server, then sign in.",
-  };
-  const direct = agent === "Claude" || agent === "Cursor";
+function AgentPicker({ onSelect }: { onSelect: (agent: Agent) => void }) {
   return (
-    <>
-      <h2
-        className="flex items-center gap-2 font-medium [&_svg]:size-5"
-        tabIndex={-1}
-        ref={(node) => node?.focus()}
-      >
-        <AgentLogo name={agent} />
-        Connect {agent}
-      </h2>
-      <p className="text-ink-soft">{guidance[agent]}</p>
-      {link && (
-        <Button
-          variant="primary"
-          className="self-start"
-          onClick={() =>
-            window.open(
-              link[1],
-              agent === "Cursor" ? "_self" : "_blank",
-              "noopener",
-            )
-          }
-        >
-          {link[0]}
-        </Button>
-      )}
-      {direct ? (
-        <details className="text-label text-ink-soft">
-          <summary className="cursor-pointer">Connection help</summary>
-          <div className="mt-3 grid gap-3">
-            <p>
-              {agent === "Claude"
-                ? "In Claude, open Customize → Connectors → Add custom connector. Claude needs a publicly reachable HTTPS address."
-                : "If Cursor didn't open, add a remote MCP server in Cursor settings."}
-            </p>
-            <CommandBlock command={address} prompt={false} />
-          </div>
-        </details>
-      ) : (
-        <CommandBlock
-          command={commands[agent] ?? address}
-          prompt={Boolean(commands[agent])}
-          wrap={Boolean(commands[agent])}
-        />
-      )}
-      {agent === "Codex" && <CommandBlock command="codex mcp login nimbase" />}
-      <p className="text-label text-ink-soft">
-        After connecting, ask your agent to find your Nimbase skills.
-      </p>
-    </>
-  );
-}
-
-export function AgentChooser({ responsive = false }: { responsive?: boolean }) {
-  const [agent, setAgent] = useState<Agent>();
-  return agent ? (
-    <>
-      <AgentSetup key={agent} agent={agent} />
-      <Button
-        variant="bare"
-        className="self-start"
-        onClick={() => setAgent(undefined)}
-      >
-        <ArrowLeft /> Back
-      </Button>
-    </>
-  ) : (
-    <div
-      className={
-        "grid gap-3 " +
-        (responsive ? "sm:grid-cols-2" : "grid-cols-1 sm:grid-cols-2")
-      }
-    >
+    <Card className="divide-line-soft divide-y overflow-hidden">
       {options.map(([name, description]) => (
         <Button
           key={name}
-          className="h-auto justify-start gap-3 px-4 py-3 text-left [&_svg]:size-4.5"
-          onClick={() => setAgent(name)}
+          variant="bare"
+          className="text-ink h-auto w-full justify-start gap-3 rounded-none px-4 py-3 text-left [&_svg]:size-4.5"
+          onClick={() => onSelect(name)}
         >
           <AgentLogo name={name} />
-          <span>
+          <span className="min-w-0 flex-1">
             <span className="block">{name}</span>{" "}
             <span className="text-label text-ink-faint font-normal">
               {description}
             </span>
           </span>
+          <ChevronRight className="text-ink-faint shrink-0" />
         </Button>
       ))}
-    </div>
+    </Card>
   );
 }
+
+function AgentSetup({
+  agent,
+  connected = false,
+}: {
+  agent: Agent;
+  connected?: boolean;
+}) {
+  const address = window.location.origin + "/mcp";
+  const launch = (label: string, url: string) => (
+    <Button
+      variant={connected ? "default" : "primary"}
+      onClick={() =>
+        window.open(url, agent === "Cursor" ? "_self" : "_blank", "noopener")
+      }
+    >
+      {label}
+      <ArrowUpRight />
+    </Button>
+  );
+  const command = (value: string, prompt = true) => (
+    <CommandBlock
+      command={value}
+      prompt={prompt}
+      wrap
+      className="[&_code]:wrap-anywhere"
+    />
+  );
+  const steps: Record<Agent, { text: string; action?: ReactNode }[]> = {
+    Claude: [
+      {
+        text: "Add Nimbase in Claude",
+        action: launch(
+          "Add to Claude",
+          "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Nimbase&connectorUrl=" +
+            encodeURIComponent(address),
+        ),
+      },
+      { text: "Click Connect, then allow access" },
+    ],
+    Cursor: [
+      {
+        text: "Add Nimbase in Cursor",
+        action: launch(
+          "Add to Cursor",
+          "cursor://anysphere.cursor-deeplink/mcp/install?name=nimbase&config=" +
+            encodeURIComponent(btoa(JSON.stringify({ url: address }))),
+        ),
+      },
+      { text: "Click Install, then sign in" },
+    ],
+    ChatGPT: [
+      {
+        text: "Open Plugins in ChatGPT",
+        action: launch("Open ChatGPT", "https://chatgpt.com/plugins"),
+      },
+      {
+        text: "Choose Add custom MCP server and paste",
+        action: command(address, false),
+      },
+      { text: "Create it, then type @Nimbase in a new chat" },
+    ],
+    "Claude Code": [
+      {
+        text: "Run this in your terminal",
+        action: command(
+          "claude mcp add --scope user --transport http nimbase " + address,
+        ),
+      },
+      { text: "In Claude Code, type /mcp, pick nimbase and sign in" },
+    ],
+    Codex: [
+      {
+        text: "Run this in your terminal",
+        action: command("codex mcp add nimbase --url " + address),
+      },
+      {
+        text: "Sign in and allow access",
+        action: command("codex mcp login nimbase"),
+      },
+    ],
+    "Other agent": [
+      {
+        text: "Add a remote MCP server with this address",
+        action: command(address, false),
+      },
+      { text: "Sign in and allow access to Nimbase" },
+    ],
+  };
+  return (
+    <ol className="grid gap-4">
+      {steps[agent].map(({ text, action }, index) => (
+        <li key={text} className="flex items-start gap-3">
+          <span
+            aria-hidden="true"
+            className={
+              "text-caption mt-0.5 grid size-5 shrink-0 place-items-center rounded-full " +
+              (connected
+                ? "bg-success-wash text-success"
+                : "bg-sub text-ink-soft")
+            }
+          >
+            {connected ? <Check className="size-3" /> : index + 1}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p>{text}</p>
+            {action && <div className="mt-2">{action}</div>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function AgentConnection({
+  agent,
+  onClose,
+}: {
+  agent: Agent;
+  onClose: () => void;
+}) {
+  const { state, retry } = useConnection(agent);
+  const connected = state === "connected";
+  const label = agent === "Other agent" ? "your agent" : agent;
+  return (
+    <>
+      <AgentSetup agent={agent} connected={connected} />
+      <DialogFooter className="border-line-soft mt-1 gap-3 border-t pt-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <p
+            role="status"
+            className="text-label text-ink-soft flex items-center gap-2"
+          >
+            {connected ? (
+              <Check
+                aria-hidden="true"
+                className="text-success size-3.5 shrink-0"
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                className={
+                  "size-2 shrink-0 rounded-full " +
+                  (state === "error"
+                    ? "bg-danger"
+                    : "bg-ink-faint motion-safe:animate-pulse")
+                }
+              />
+            )}
+            {connected
+              ? agent === "Other agent"
+                ? "Agent connected"
+                : agent + " connected"
+              : state === "error"
+                ? "Can't check right now."
+                : "Waiting for " + label + "…"}
+          </p>
+          {state === "error" && (
+            <Button variant="bare" className="text-label" onClick={retry}>
+              Retry
+            </Button>
+          )}
+        </div>
+        <Button variant={connected ? "primary" : "bare"} onClick={onClose}>
+          {connected ? "Done" : "Close"}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+export function AgentChooser() {
+  const [agent, setAgent] = useState<Agent>();
+  return agent ? (
+    <>
+      <div className="flex items-center gap-2">
+        <IconButton aria-label="Back" onClick={() => setAgent(undefined)}>
+          <ArrowLeft />
+        </IconButton>
+        <h2 className="font-medium">Connect {agent}</h2>
+      </div>
+      <AgentSetup agent={agent} />
+    </>
+  ) : (
+    <AgentPicker onSelect={setAgent} />
+  );
+}
+
 export function ConnectDialog({ onClose }: { onClose: () => void }) {
+  const [agent, setAgent] = useState<Agent>();
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    content.current?.querySelector<HTMLElement>("h2")?.focus();
+  }, [agent]);
   return (
     <Dialog
       open
@@ -197,15 +302,16 @@ export function ConnectDialog({ onClose }: { onClose: () => void }) {
       }}
     >
       <DialogContent
-        title="Connect AI"
-        size="wide"
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        ref={content}
+        title={agent ? "Connect " + agent : "Connect AI"}
+        onBack={agent ? () => setAgent(undefined) : undefined}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:w-full max-sm:translate-none max-sm:rounded-b-none max-sm:pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:top-[min(8.25rem,18vh)] sm:translate-y-0"
       >
-        <AgentChooser />
-        <DialogFooter className="gap-3">
-          <ConnectionStatus />
-          <Button onClick={onClose}>Done</Button>
-        </DialogFooter>
+        {agent ? (
+          <AgentConnection key={agent} agent={agent} onClose={onClose} />
+        ) : (
+          <AgentPicker onSelect={setAgent} />
+        )}
       </DialogContent>
     </Dialog>
   );

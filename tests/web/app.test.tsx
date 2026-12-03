@@ -267,6 +267,8 @@ test("connects each agent from the header using the current origin", async () =>
   const user = await open();
   await user.click(await screen.findByRole("button", { name: "Connect AI" }));
   expect(screen.getByRole("dialog", { name: "Connect AI" })).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   const address = location.origin + "/mcp";
   const choose = async (name: RegExp) => {
     const back = screen.queryByRole("button", { name: "Back" });
@@ -289,9 +291,12 @@ test("connects each agent from the header using the current origin", async () =>
   }
   const launch = vi.spyOn(window, "open").mockReturnValue(null);
   await choose(/^Claude Web/);
-  expect(screen.getByText("Connection help").closest("details")?.open).toBe(
-    false,
+  expect(document.activeElement).toBe(
+    screen.getByRole("heading", { name: "Connect Claude" }),
   );
+  expect(screen.queryByText("Connection help")).toBeNull();
+  expect(screen.queryByText("Add it by hand")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Add to Claude" }));
   const claude = new URL(String(launch.mock.calls[0][0]));
   expect(claude.origin + claude.pathname).toBe(
@@ -302,18 +307,15 @@ test("connects each agent from the header using the current origin", async () =>
     connectorName: "Nimbase",
     connectorUrl: address,
   });
-  await user.click(screen.getByText("Connection help"));
-  await user.click(screen.getByRole("button", { name: "Copy" }));
-  expect(await navigator.clipboard.readText()).toBe(address);
   launch.mockClear();
   await choose(/^ChatGPT/);
   await user.click(screen.getByRole("button", { name: "Open ChatGPT" }));
   expect(launch.mock.calls[0][0]).toBe("https://chatgpt.com/plugins");
   launch.mockClear();
   await choose(/^Cursor/);
-  expect(screen.getByText("Connection help").closest("details")?.open).toBe(
-    false,
-  );
+  expect(screen.queryByText("Connection help")).toBeNull();
+  expect(screen.queryByText("Add it by hand")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Add to Cursor" }));
   const link = new URL(String(launch.mock.calls[0][0]));
   expect(link.protocol + "//" + link.host + link.pathname).toBe(
@@ -324,7 +326,7 @@ test("connects each agent from the header using the current origin", async () =>
     url: address,
   });
   launch.mockRestore();
-  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Connect an agent" }));
   expect(screen.getByRole("dialog", { name: "Connect AI" })).toBeTruthy();
@@ -341,9 +343,14 @@ test("confirms agent activity while the connection dialog is open and stops poll
   try {
     const user = await open();
     await user.click(await screen.findByRole("button", { name: "Connect AI" }));
-    expect(screen.getByRole("status").textContent).toBe(
-      "Waiting for agent activity…",
-    );
+    expect(screen.queryByRole("status")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Cursor/ }));
+    expect(screen.getByRole("dialog", { name: "Connect Cursor" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Waiting for Cursor…");
+    connected[0].lastUsedAt = new Date().toISOString();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("status").textContent).toBe("Waiting for Cursor…");
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     connected.push({ name: "Cursor", lastUsedAt: new Date().toISOString() });
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(screen.getByRole("status").textContent).toBe("Cursor connected");
@@ -356,6 +363,31 @@ test("confirms agent activity while the connection dialog is open and stops poll
     cleanup();
     vi.useRealTimers();
   }
+});
+
+test("retries a failed connection check and keeps Claude Code separate from Claude", async () => {
+  const connected: { name: string; lastUsedAt: string }[] = [];
+  const fetch = serve(session, [], connected);
+  const user = await open();
+  await user.click(await screen.findByRole("button", { name: "Connect AI" }));
+  fetch.mockResolvedValueOnce(
+    Response.json({ message: "Unavailable" }, { status: 503 }),
+  );
+  await user.click(screen.getByRole("button", { name: /^Claude Web/ }));
+  await screen.findByText("Can't check right now.");
+  connected.push({ name: "Claude Code", lastUsedAt: new Date().toISOString() });
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByText("Waiting for Claude…");
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+  connected.push({ name: "Claude", lastUsedAt: new Date().toISOString() });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await screen.findByText("Claude connected");
+  expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(screen.getByRole("dialog", { name: "Connect AI" })).toBeTruthy();
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 test("signs out before naming a workspace", async () => {
