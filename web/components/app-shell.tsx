@@ -4,7 +4,7 @@ import { stackList } from "../pages/stack";
 import { agents } from "../../shared/skills";
 import { request, ago, useResource } from "../lib/api";
 import { useAction } from "../lib/action";
-import { ConnectDialog } from "./connect-dialog";
+import { ConnectAgent, ConnectDialog } from "./connect-dialog";
 import { Dialog, DialogContent, DialogFooter } from "./ui/dialog";
 import { AgentLogo } from "./agent-logos";
 import { useTheme, setTheme } from "../lib/theme";
@@ -377,9 +377,11 @@ export function AppShell() {
         </Dialog>
       )}
       <main className="relative min-w-0 flex-1 overflow-auto">
-        <Outlet
-          context={{ refresh: refreshStacks, stacks: stacks.data ?? [] }}
-        />
+        <ConnectAgent.Provider value={() => setConnecting(true)}>
+          <Outlet
+            context={{ refresh: refreshStacks, stacks: stacks.data ?? [] }}
+          />
+        </ConnectAgent.Provider>
       </main>
     </div>
   );

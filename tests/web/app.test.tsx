@@ -262,30 +262,36 @@ test("consent identifies the client, workspace and return host", async () => {
     expect(screen.getByRole("button", { name })).toBeTruthy();
 });
 
-test("connects each agent from the sidebar using the current origin", async () => {
-  const fetch = serve(session);
+test("connects each agent from the header using the current origin", async () => {
+  serve(session);
   const user = await open();
-  expect(await screen.findByText("Claude Code")).toBeTruthy();
-  expect(screen.getByText("Just now")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Connect an agent" }));
+  await user.click(await screen.findByRole("button", { name: "Connect AI" }));
+  expect(screen.getByRole("dialog", { name: "Connect AI" })).toBeTruthy();
   const address = location.origin + "/mcp";
-  expect(
-    screen.getByText(
-      "claude mcp add --scope user --transport http nimbase " + address,
-    ),
-  ).toBeTruthy();
-  for (const name of ["Claude *Web", "ChatGPT", "Codex", "Other agent"]) {
-    await user.click(
-      screen.getByRole("radio", { name: new RegExp("^" + name) }),
-    );
+  const choose = async (name: RegExp) => {
+    const back = screen.queryByRole("button", { name: "Back" });
+    if (back) await user.click(back);
+    await user.click(screen.getByRole("button", { name }));
+  };
+  for (const name of ["Claude Code", "ChatGPT", "Codex", "Other agent"]) {
+    await choose(new RegExp("^" + name));
     const value =
-      name === "Codex" ? "codex mcp add nimbase --url " + address : address;
+      name === "Codex"
+        ? "codex mcp add nimbase --url " + address
+        : name === "Claude Code"
+          ? "claude mcp add --scope user --transport http nimbase " + address
+          : address;
     expect(screen.getByText(value)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await user.click(screen.getAllByRole("button", { name: "Copy" })[0]);
     expect(await navigator.clipboard.readText()).toBe(value);
+    if (name === "Codex")
+      expect(screen.getByText("codex mcp login nimbase")).toBeTruthy();
   }
   const launch = vi.spyOn(window, "open").mockReturnValue(null);
-  await user.click(screen.getByRole("radio", { name: /^Claude *Web/ }));
+  await choose(/^Claude Web/);
+  expect(screen.getByText("Connection help").closest("details")?.open).toBe(
+    false,
+  );
   await user.click(screen.getByRole("button", { name: "Add to Claude" }));
   const claude = new URL(String(launch.mock.calls[0][0]));
   expect(claude.origin + claude.pathname).toBe(
@@ -296,13 +302,18 @@ test("connects each agent from the sidebar using the current origin", async () =
     connectorName: "Nimbase",
     connectorUrl: address,
   });
+  await user.click(screen.getByText("Connection help"));
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(await navigator.clipboard.readText()).toBe(address);
   launch.mockClear();
-  await user.click(screen.getByRole("radio", { name: /^ChatGPT/ }));
+  await choose(/^ChatGPT/);
   await user.click(screen.getByRole("button", { name: "Open ChatGPT" }));
   expect(launch.mock.calls[0][0]).toBe("https://chatgpt.com/plugins");
   launch.mockClear();
-  await user.click(screen.getByRole("radio", { name: /^Cursor/ }));
-  expect(screen.getByText(location.origin + "/mcp")).toBeTruthy();
+  await choose(/^Cursor/);
+  expect(screen.getByText("Connection help").closest("details")?.open).toBe(
+    false,
+  );
   await user.click(screen.getByRole("button", { name: "Add to Cursor" }));
   const link = new URL(String(launch.mock.calls[0][0]));
   expect(link.protocol + "//" + link.host + link.pathname).toBe(
@@ -315,9 +326,36 @@ test("connects each agent from the sidebar using the current origin", async () =
   launch.mockRestore();
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(
-    fetch.mock.calls.filter(([path]) => path === "/api/agents"),
-  ).toHaveLength(2);
+  await user.click(screen.getByRole("button", { name: "Connect an agent" }));
+  expect(screen.getByRole("dialog", { name: "Connect AI" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("confirms agent activity while the connection dialog is open and stops polling on close", async () => {
+  const connected = [
+    { name: "Claude Code", lastUsedAt: "2020-01-01T00:00:00Z" },
+  ];
+  const fetch = serve(session, [], connected);
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const user = await open();
+    await user.click(await screen.findByRole("button", { name: "Connect AI" }));
+    expect(screen.getByRole("status").textContent).toBe(
+      "Waiting for agent activity…",
+    );
+    connected.push({ name: "Cursor", lastUsedAt: new Date().toISOString() });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("status").textContent).toBe("Cursor connected");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByText("Cursor");
+    const calls = fetch.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(fetch.mock.calls.length).toBe(calls);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 });
 
 test("signs out before naming a workspace", async () => {
