@@ -8,6 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://skills.nimbase.ai",
+  "icons": [
+    {
+      "src": "https://skills.nimbase.ai/mark.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
   "version": "0.2.0",
   "remotes": [
     {
