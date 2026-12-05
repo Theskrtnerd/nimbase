@@ -22,7 +22,7 @@ export function Consent() {
   );
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
-  const [name, setName] = useState("My workspace");
+  const [name, setName] = useState("Personal Org");
   const [joinTeam, setJoinTeam] = useState(Boolean(session?.offer));
   async function decide(accept: boolean) {
     setBusy(true);
@@ -94,6 +94,7 @@ export function Consent() {
                   <label htmlFor="workspace-name">Workspace name</label>
                   <Input
                     id="workspace-name"
+                    placeholder="Personal Org"
                     maxLength={60}
                     value={name}
                     onChange={(event) => setName(event.target.value)}

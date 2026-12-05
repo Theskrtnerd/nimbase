@@ -193,6 +193,7 @@ test("shows configured legal links in the agreement and footer", async () => {
 test("creates a workspace and lists its skills", async () => {
   const fetch = serve({ ...session, workspace: null }, [detail], []);
   const user = await open();
+  await user.clear(await screen.findByRole("textbox"));
   await user.type(await screen.findByRole("textbox"), "Brackenmoor");
   await user.click(screen.getByRole("button", { name: "Create" }));
   await screen.findByRole("heading", { name: "Connect your agent" });
