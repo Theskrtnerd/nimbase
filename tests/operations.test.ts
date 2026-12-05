@@ -90,7 +90,9 @@ test("build, inspect, switch and delete shared stacks through the connector", as
     "File not found.",
   );
   expect(await db.client.$count(skillUse)).toBe(0);
-  await call("use_skill", { name: "outline" });
+  expect(await call("use_skill", { name: "outline" })).toBe(
+    "Nimbase skill: outline · v2\n\nRevise\n\nOther files, read with use_skill and file:\n- sample.txt",
+  );
   expect(await db.client.$count(skillUse)).toBe(1);
   expect(await call("list_stacks")).toBe(
     "writing · on · 1 skill · you can edit · Writing notes",
@@ -227,4 +229,30 @@ test("build, inspect, switch and delete shared stacks through the connector", as
   expect(await call("delete", { kind: "skill", name: "revise" })).toBe(
     "Deleted the skill revise.",
   );
+});
+
+test("first-task guides can be tried without creating skills or recording use", async () => {
+  const owner = await person("Linden", "linden@fenmere.example");
+  await owner.request("workspaces", "POST", { name: "Fenmere" });
+  const call = await connector(owner.cookie);
+  const beforeSkills = await db.client.$count(skill);
+  const beforeUses = await db.client.$count(skillUse);
+  expect(await call("get_guide", { topic: "onboarding" })).toContain(
+    "# Your first task with Nimbase",
+  );
+  expect(
+    await call("get_guide", { topic: "example-pr-description" }),
+  ).toContain("This is a Nimbase sample, not a saved team skill.");
+  expect(await db.client.$count(skill)).toBe(beforeSkills);
+  expect(await db.client.$count(skillUse)).toBe(beforeUses);
+  await call("save_skill", {
+    name: "review-notes",
+    description: "Review change notes",
+    instructions: "Check the observed result.",
+    message: "Create a private skill",
+  });
+  expect(await call("use_skill", { name: "review-notes" })).toBe(
+    "Nimbase skill: review-notes · v1\n\nCheck the observed result.",
+  );
+  expect(await db.client.$count(skillUse)).toBe(beforeUses + 1);
 });

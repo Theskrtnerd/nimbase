@@ -62,10 +62,12 @@ function Detail({ name }: { name: string }) {
       ) : (
         <>
           <div className="px-6 pt-5">
-            <header className="mb-5 flex items-center gap-3">
-              <div className="flex-1">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-title font-mono font-semibold">{name}</h1>
+            <header className="mb-5 flex flex-wrap items-center gap-3">
+              <div className="min-w-0 basis-full sm:flex-1 sm:basis-auto">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-title font-mono font-semibold break-all">
+                    {name}
+                  </h1>
                   {data.source && <Tag>Read-only</Tag>}
                 </div>
                 <p>{data.description}</p>

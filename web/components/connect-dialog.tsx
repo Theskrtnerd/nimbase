@@ -8,6 +8,14 @@ import {
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight } from "lucide-react";
 import { agents } from "../../shared/skills";
 import { request } from "../lib/api";
+import {
+  agentOptions as options,
+  agentLink,
+  setupPrompt,
+  type Agent,
+} from "../lib/agent-setup";
+import { PromptCopy } from "./prompt-copy";
+import { Tabs, TabsList, TabsTrigger, TabsPanel } from "./ui/tabs";
 import { AgentLogo } from "./agent-logos";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -17,22 +25,14 @@ import { Dialog, DialogContent, DialogFooter } from "./ui/dialog";
 
 export const ConnectAgent = createContext<(() => void) | null>(null);
 
-const options = [
-  ["Claude", "Web, desktop and mobile"],
-  ["Cursor", "Add Nimbase to Cursor"],
-  ["ChatGPT", "Connect in your browser"],
-  ["Claude Code", "Connect from your terminal"],
-  ["Codex", "Connect from your terminal"],
-  ["Other agent", "Any MCP client"],
-] as const;
-type Agent = (typeof options)[number][0];
-
 function matchesAgent(name: string, agent: Agent): boolean {
   const normalized = name.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (agent === "Other agent")
     return !options.some(
-      ([option]) => option !== "Other agent" && matchesAgent(name, option),
+      ({ name: option }) =>
+        option !== "Other agent" && matchesAgent(name, option),
     );
+  if (agent === "VS Code") return /vscode|copilot/.test(normalized);
   if (agent === "Claude" && normalized.startsWith("claudecode")) return false;
   return normalized.startsWith(agent.toLowerCase().replace(/[^a-z0-9]/g, ""));
 }
@@ -79,29 +79,118 @@ function useConnection(agent: Agent) {
 
 function AgentPicker({ onSelect }: { onSelect: (agent: Agent) => void }) {
   return (
-    <Card className="divide-line-soft divide-y overflow-hidden">
-      {options.map(([name, description]) => (
-        <Button
-          key={name}
-          variant="bare"
-          className="text-ink h-auto w-full justify-start gap-3 rounded-none px-4 py-3 text-left [&_svg]:size-4.5"
-          onClick={() => onSelect(name)}
-        >
-          <AgentLogo name={name} />
-          <span className="min-w-0 flex-1">
-            <span className="block">{name}</span>{" "}
-            <span className="text-label text-ink-faint font-normal">
-              {description}
-            </span>
-          </span>
-          <ChevronRight className="text-ink-faint shrink-0" />
-        </Button>
-      ))}
-    </Card>
+    <div className="grid gap-4">
+      <Tabs defaultValue="coding">
+        <TabsList aria-label="Agent type" className="mb-3">
+          <TabsTrigger value="coding">Coding agents</TabsTrigger>
+          <TabsTrigger value="chat">AI chat</TabsTrigger>
+        </TabsList>
+        {(["coding", "chat"] as const).map((group) => (
+          <TabsPanel key={group} value={group}>
+            <Card className="divide-line-soft divide-y overflow-hidden">
+              {options
+                .filter((option) => option.group === group)
+                .map(({ name, description }) => (
+                  <Button
+                    key={name}
+                    variant="bare"
+                    className="text-ink h-auto w-full justify-start gap-3 rounded-none px-4 py-3 text-left [&_svg]:size-4.5"
+                    onClick={() => onSelect(name)}
+                  >
+                    <AgentLogo name={name} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block">{name}</span>{" "}
+                      <span className="text-label text-ink-faint font-normal">
+                        {description}
+                      </span>
+                    </span>
+                    <ChevronRight className="text-ink-faint shrink-0" />
+                  </Button>
+                ))}
+            </Card>
+          </TabsPanel>
+        ))}
+      </Tabs>
+      <PromptCopy
+        prompt={setupPrompt(window.location.origin)}
+        label="Copy prompt for another agent"
+      />
+      <Button variant="bare" asChild>
+        <a href="/setup.md" target="_blank" rel="noopener noreferrer">
+          Step-by-step setup for every client <ArrowUpRight />
+        </a>
+      </Button>
+    </div>
   );
 }
 
 function AgentSetup({
+  agent,
+  connected = false,
+}: {
+  agent: Agent;
+  connected?: boolean;
+}) {
+  const origin = window.location.origin;
+  const link = agentLink(agent, origin);
+  const [opened, setOpened] = useState(false);
+  const [manual, setManual] = useState(false);
+  const label =
+    agent === "Claude" || agent === "Cursor" || agent === "VS Code"
+      ? "Add to " + agent
+      : "Open " + agent;
+  return (
+    <div className="grid gap-4">
+      <p className="text-ink-soft">
+        {connected
+          ? "Continue in your agent and try a skill on something you're working on."
+          : "Your agent can handle setup. Sign in when it asks, then give it a task."}
+      </p>
+      {link && (
+        <Button
+          variant="primary"
+          onClick={() => {
+            window.open(
+              link,
+              link.startsWith("https:") ? "_blank" : "_self",
+              "noopener",
+            );
+            setOpened(true);
+          }}
+        >
+          {label}
+          <ArrowUpRight />
+        </Button>
+      )}
+      {opened && (
+        <p className="text-label text-ink-soft">
+          Nothing opened? Copy the prompt into your agent, or use the steps
+          below.
+        </p>
+      )}
+      <PromptCopy
+        prompt={setupPrompt(origin, agent)}
+        label="Copy setup prompt"
+        primary={!link}
+      />
+      <details
+        open={manual}
+        onToggle={(event) => setManual(event.currentTarget.open)}
+      >
+        <summary className="text-label text-ink-soft cursor-pointer py-1">
+          Set up manually
+        </summary>
+        {manual && (
+          <div className="pt-3">
+            <ManualSetup agent={agent} connected={connected} />
+          </div>
+        )}
+      </details>
+    </div>
+  );
+}
+
+function ManualSetup({
   agent,
   connected = false,
 }: {
@@ -180,6 +269,16 @@ function AgentSetup({
         text: "Sign in and allow access",
         action: command("codex mcp login nimbase"),
       },
+    ],
+    "VS Code": [
+      {
+        text: "Add Nimbase in VS Code",
+        action: launch(
+          "Add to VS Code",
+          agentLink("VS Code", window.location.origin)!,
+        ),
+      },
+      { text: "Confirm the server, then sign in and allow access" },
     ],
     "Other agent": [
       {

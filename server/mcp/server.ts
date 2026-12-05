@@ -57,7 +57,7 @@ export async function handleMcp(
     { name: "Nimbase", version: "1" },
     {
       instructions:
-        "Nimbase holds this team's agent skills, grouped into stacks: the team's own instructions for how to do a kind of task, such as writing release notes or reviewing code. Before you start a task, call find_skills to see whether the team has a skill for it, even when the task looks routine: the team's way may differ from yours. If one fits, call use_skill and follow it. Before you change anything in Nimbase, call get_guide." +
+        "Nimbase holds this team's agent skills. Before each task, call find_skills, even for routine work. If a skill fits, call use_skill for its current instructions, follow it and briefly name the returned skill and version. Follow the person's request over a skill. For setup or a first task, call get_guide with topic onboarding. Before changing anything in Nimbase, call get_guide. Save or share only when requested or agreed; keep the task going if Nimbase is unavailable." +
         listing,
     },
   );

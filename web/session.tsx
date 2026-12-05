@@ -62,6 +62,7 @@ export function SessionGate({
     (shared ? location.pathname : undefined) ??
     (location.pathname === "/login" ? "/login" + location.search : "/");
   const navigate = useNavigate();
+  const resuming = ["/login", "/consent"].includes(location.pathname);
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const { busy, error: actionError, run: act } = useAction();
@@ -101,7 +102,7 @@ export function SessionGate({
       );
       setSession(await request("session", api.session));
     });
-  if (!join && session?.user && session.workspace)
+  if (!join && session?.user && (session.workspace || resuming))
     return (
       <Account.Provider
         value={{
@@ -122,7 +123,6 @@ export function SessionGate({
       </Account.Provider>
     );
   if (!session) return <p role="status">{error}</p>;
-  const resuming = ["/login", "/consent"].includes(location.pathname);
   return (
     <AccessFrame
       legal={session.legal}

@@ -7,11 +7,13 @@ export const get_guide = operation({
   effect: "read",
   title: "Read the guide",
   description:
-    "Read how to use Nimbase. Call it with no topic before you change anything, then with the topic for the job.",
+    "Read how to use Nimbase. For setup and a first useful task, use onboarding. Call it with no topic before you change anything, then with the topic for the job.",
   input: z.object({
     topic: z
       .enum([
         "nimbase",
+        "onboarding",
+        "example-pr-description",
         "writing-skills",
         "building-a-stack",
         "sharing",
@@ -21,7 +23,7 @@ export const get_guide = operation({
       ])
       .optional()
       .describe(
-        "nimbase: getting started; building-a-stack: assemble a stack; writing-skills: manage skills; sharing: manage access; importing: import and update; reviewing: review usage; local-files: sync with the CLI.",
+        "nimbase: everyday workflow; onboarding: setup and first task; example-pr-description: try a sample without saving; building-a-stack: assemble a stack; writing-skills: manage skills; sharing: manage access; importing: import and update; reviewing: review usage; local-files: sync with the CLI.",
       ),
   }),
 

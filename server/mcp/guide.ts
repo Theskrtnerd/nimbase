@@ -7,7 +7,7 @@ Nimbase holds this team's agent skills. A skill is a set of instructions, someti
 
 Call find_skills once and read the names and descriptions. If one fits the task, call use_skill with its name and follow it. If none fits, carry on as usual.
 
-use_skill returns the skill's instructions and the paths of its other files. Read another file only when the instructions point you to it.
+use_skill returns the skill's current name, version, instructions and the paths of its other files. Briefly say which skill and version you are applying. Read another file only when the instructions point you to it. Load the skill again for a new task rather than assuming an earlier copy is current. A successful load confirms access to the instructions, not that the task is complete.
 
 If find_skills says skills are not listed because a stack is off, and one of them may fit, tell the person which stack it is and offer to turn it on. If they asked for that skill's work outright, you may turn the stack on with set_stack_on, and then you must say that you did.
 
@@ -23,6 +23,8 @@ Read the topic for the job first, with get_guide and topic:
 - importing: bring skills in from GitHub and keep them up to date
 - reviewing: usage, unused and duplicate skills, cleaning up
 - local-files: keep skills as files on a laptop with the nimbase CLI
+- onboarding: verify the connection and reach a first useful result
+- example-pr-description: try a clearly labelled sample without saving it
 
 Three rules hold everywhere:
 
@@ -36,7 +38,38 @@ Signing in, connecting a GitHub repo, exporting or deleting the workspace, delet
 
 ## When Nimbase gets in your way
 
-Call report_issue with what you tried, what happened and what you expected. Then carry on.`,
+If sign-in expires, keep the current task and work. Help the person reauthenticate in their MCP client; give them the sign-in link the client returns, never invent one or request a token in chat. Resume the same task after reconnecting. If Nimbase remains unavailable, explain that you could not load the team's instructions and continue with the information you have when possible. Never claim you followed a skill you could not read.
+
+For other problems, call report_issue with what you tried, what happened and what you expected. Then carry on.`,
+  onboarding: `# Your first task with Nimbase
+
+The goal is useful work with the person's skills. Connecting is only the first step. Keep the task they already gave you; do not make them repeat it or walk through workspace administration first.
+
+1. Call get_workspace to verify the account and workspace, then find_skills. Say in one line which workspace you connected to. Do not repeat its people or email addresses in your response.
+2. If the person has already given a task, use it. Otherwise ask what they are working on. Choose a relevant skill, load it with use_skill, briefly name its returned name and version, and do the actual work. Do not load an unrelated skill just to make onboarding look successful.
+3. If there is no relevant skill, continue the task normally. If the person wants to add their way of working, offer to turn one set of instructions they choose into a private skill, or try the example-pr-description guide. Do not search unrelated folders, upload project files or save anything simply because the connection was approved.
+4. For existing instructions, read only the source the person chose or already authorized you to use. Preview the proposed skill and omit secrets and personal data. Save when they request or approve it, following writing-skills. A new skill stays private unless they ask to share it; workspace admins can still access workspace content. No stack or team invitation is required.
+5. Finish with the useful result and a short statement of which skill informed it. Offer at most one relevant next action, such as saving an agreed improvement or sharing with a named team. Do not claim a skill load means the task passed its checks.
+
+## Keep it useful after setup
+
+Before each new task, find_skills and load a match with use_skill. A connection alone does not guarantee that every client will discover skills automatically. If the client supports the Nimbase plugin's team-skills entry point, help enable that supported integration using the setup instructions. Do not silently overwrite project instructions or install an invented command.
+
+When the person corrects the result, apply their correction to the current task. If it should be reusable, offer to update the skill. An authorized update can proceed without asking again, but do not broaden its audience: an edit to a shared skill affects everyone who can use it. If the requested scope is unclear, distinguish updating the shared skill, saving a private variant, or using the change for this task only.
+
+If authentication fails, preserve the task and help reauthenticate in the client. Continue where you stopped after sign-in. If no skill is accessible, explain that and continue when possible.`,
+  "example-pr-description": `# Example: a useful pull request description
+
+This is a Nimbase sample, not a saved team skill. Reading or trying it does not create a skill, record a skill use, or change sharing. Say that it is an example. Use it only when the person asks to try it and has a relevant change to describe.
+
+## Instructions
+
+1. Read the change the person provides, or the diff in the repository they authorized. Find the problem it solves, the resulting behavior and the checks actually run. Ask only for information needed to avoid a misleading description.
+2. Write a concrete title and a short description leading with the problem and outcome. Explain the behavior change with an example when useful. Follow any existing repository template.
+3. Include validation backed by results. Separate checks that passed from checks not run. State a material limitation or rollout requirement if the change has one. Never invent tests, performance numbers or customer claims.
+4. Return the draft in the conversation. Do not publish it or open a pull request unless the person asked.
+
+If the person wants to reuse this approach, read writing-skills and save a private skill with their agreed adjustments. Saving is optional; never overwrite an existing skill with this example without their instruction.`,
   "writing-skills": `# Writing skills
 
 ## Save

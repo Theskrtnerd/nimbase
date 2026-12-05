@@ -378,7 +378,7 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
     (await call("find_skills", { query: "NOTES Draf" })).content[0].text,
   ).toContain("v2");
   expect((await call("use_skill", { name: "draft" })).content[0].text).toBe(
-    "Write notes.\n\nOther files, read with use_skill and file:\n- b",
+    "Nimbase skill: draft · v2\n\nWrite notes.\n\nOther files, read with use_skill and file:\n- b",
   );
   if (db.kind !== "pglite") throw Error("Expected PGlite");
   const client = db.client.$client;
@@ -506,6 +506,10 @@ test("registers, authorizes and refreshes a workspace-scoped connector", async (
       instructions: "",
     });
   const { instructions } = await initialize();
+  expect(instructions.slice(0, 512)).toContain("find_skills");
+  expect(instructions.slice(0, 512)).toContain(
+    "get_guide with topic onboarding",
+  );
   expect(instructions).toMatch(
     /And \d+ more\. Call find_skills to see them\.$/,
   );
@@ -1092,7 +1096,9 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
     { on: true, isNew: false },
     { on: false },
   ]);
-  expect((await use()).content[0].text).toBe("Ready");
+  expect((await use()).content[0].text).toBe(
+    "Nimbase skill: guide · v1\n\nReady",
+  );
   await creator.request(otherStack, "DELETE");
   await switchStack(true);
   expect(await initialize()).not.toContain("Stacks that are off");
@@ -1334,11 +1340,14 @@ test("workspace sharing follows live grants, roles, teams and invite membership 
       expect(await (await set([{ ...subject, level }])).json()).toMatchObject({
         grants: [{ kind: subject.kind, detail, level }],
       });
-      expect(await (await reader.request(path)).json()).toMatchObject({
+      const current = await (await reader.request(path)).json();
+      expect(current).toMatchObject({
         access: level,
         createdByMe: false,
       });
-      expect((await use()).content[0].text).toBe("Ready");
+      expect((await use()).content[0].text).toBe(
+        "Nimbase skill: guide · v" + current.version + "\n\nReady",
+      );
       expect(await initialize()).toContain("- guide:");
       expect((await tool("find_skills", {})).content[0].text).toContain(
         "guide",

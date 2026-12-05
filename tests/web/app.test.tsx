@@ -53,9 +53,9 @@ test("sidebar follows navigation and reopens on the current page", async () => {
 });
 test.each([
   [null, "Expand sidebar"],
-  ["false", "Collapse sidebar"],
+  ["false", "Expand sidebar"],
 ] as const)(
-  "narrow sidebar respects stored preference %s",
+  "narrow sidebar starts collapsed with desktop preference %s",
   async (stored, toggle) => {
     vi.stubGlobal("innerWidth", 700);
     localStorage.removeItem("sidebar-collapsed");
@@ -127,6 +127,11 @@ function serve(
       return Response.json({ success: true });
     }
     if (path === "/api/agents") return Response.json(connected);
+    if (path === "/api/onboarding")
+      return Response.json({
+        connected: connected.length > 0,
+        latestUse: null,
+      });
     if (path === "/api/skills?created=me") return Response.json(rows);
     if (path === "/api/invites" && options.method === "POST")
       return Response.json({ email: true, invites: [], unsent });
@@ -191,14 +196,8 @@ test("creates a workspace and lists its skills", async () => {
   await user.type(await screen.findByRole("textbox"), "Brackenmoor");
   await user.click(screen.getByRole("button", { name: "Create" }));
   await screen.findByRole("heading", { name: "Connect your agent" });
-  const indicator = screen.getByRole("list", { name: "Setup steps" });
-  expect(indicator.textContent).toBe("Workspace·Agent·Skills·Team");
-  expect(
-    indicator.querySelector('[aria-current="step"]')?.textContent,
-  ).toContain("Agent");
-  await user.click(screen.getByRole("button", { name: "Skip" }));
-  await screen.findByRole("heading", { name: "Invite your team" });
-  await user.click(screen.getByRole("button", { name: "Skip" }));
+  expect(screen.queryByRole("list", { name: "Setup steps" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Explore Nimbase" }));
   expect(await screen.findByRole("link", { name: "draft" })).toBeTruthy();
   expect(fetch).toHaveBeenCalledWith(
     "/api/workspaces",
@@ -268,68 +267,78 @@ test("connects each agent from the header using the current origin", async () =>
   await user.click(await screen.findByRole("button", { name: "Connect AI" }));
   expect(screen.getByRole("dialog", { name: "Connect AI" })).toBeTruthy();
   expect(screen.queryByRole("status")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
   const address = location.origin + "/mcp";
-  const choose = async (name: RegExp) => {
+  const choose = async (name: string, group = "Coding agents") => {
     const back = screen.queryByRole("button", { name: "Back" });
     if (back) await user.click(back);
-    await user.click(screen.getByRole("button", { name }));
+    await user.click(screen.getByRole("tab", { name: group }));
+    await user.click(
+      screen.getByRole("button", { name: new RegExp("^" + name) }),
+    );
   };
-  for (const name of ["Claude Code", "ChatGPT", "Codex", "Other agent"]) {
-    await choose(new RegExp("^" + name));
-    const value =
-      name === "Codex"
-        ? "codex mcp add nimbase --url " + address
-        : name === "Claude Code"
-          ? "claude mcp add --scope user --transport http nimbase " + address
-          : address;
-    expect(screen.getByText(value)).toBeTruthy();
-    await user.click(screen.getAllByRole("button", { name: "Copy" })[0]);
-    expect(await navigator.clipboard.readText()).toBe(value);
-    if (name === "Codex")
-      expect(screen.getByText("codex mcp login nimbase")).toBeTruthy();
-  }
   const launch = vi.spyOn(window, "open").mockReturnValue(null);
-  await choose(/^Claude Web/);
+  for (const name of ["Claude Code", "Codex", "Cursor", "VS Code"]) {
+    await choose(name);
+    await user.click(
+      screen.getByRole("button", {
+        name:
+          name === "Cursor" || name === "VS Code"
+            ? "Add to " + name
+            : "Open " + name,
+      }),
+    );
+    const href = String(launch.mock.calls.at(-1)![0]);
+    if (name === "Claude Code" || name === "Codex") {
+      const url = new URL(href);
+      const prompt = url.searchParams.get(name === "Codex" ? "prompt" : "q")!;
+      expect(prompt).toContain(address);
+      expect(prompt).toContain("preserve all other configuration");
+      expect(prompt).toContain("get_guide with topic onboarding");
+    } else if (name === "Cursor") {
+      const url = new URL(href);
+      expect(JSON.parse(atob(url.searchParams.get("config")!))).toEqual({
+        url: address,
+      });
+    } else {
+      expect(JSON.parse(decodeURIComponent(href.split("?")[1]))).toEqual({
+        name: "nimbase",
+        type: "http",
+        url: address,
+      });
+    }
+    expect(screen.getByText(/Nothing opened/)).toBeTruthy();
+    await user.click(screen.getByText("Set up manually"));
+    expect(
+      screen.getByText(
+        name === "Codex"
+          ? "codex mcp add nimbase --url " + address
+          : name === "Claude Code"
+            ? "claude mcp add --scope user --transport http nimbase " + address
+            : name === "Cursor"
+              ? "Click Install, then sign in"
+              : "Confirm the server, then sign in and allow access",
+      ),
+    ).toBeTruthy();
+  }
+  await choose("Claude Web", "AI chat");
   expect(document.activeElement).toBe(
     screen.getByRole("heading", { name: "Connect Claude" }),
   );
-  expect(screen.queryByText("Connection help")).toBeNull();
-  expect(screen.queryByText("Add it by hand")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Add to Claude" }));
-  const claude = new URL(String(launch.mock.calls[0][0]));
-  expect(claude.origin + claude.pathname).toBe(
-    "https://claude.ai/customize/connectors",
-  );
-  expect(Object.fromEntries(claude.searchParams)).toEqual({
-    modal: "add-custom-connector",
-    connectorName: "Nimbase",
-    connectorUrl: address,
-  });
-  launch.mockClear();
-  await choose(/^ChatGPT/);
+  expect(
+    new URL(String(launch.mock.calls.at(-1)![0])).searchParams.get(
+      "connectorUrl",
+    ),
+  ).toBe(address);
+  await choose("ChatGPT", "AI chat");
   await user.click(screen.getByRole("button", { name: "Open ChatGPT" }));
-  expect(launch.mock.calls[0][0]).toBe("https://chatgpt.com/plugins");
-  launch.mockClear();
-  await choose(/^Cursor/);
-  expect(screen.queryByText("Connection help")).toBeNull();
-  expect(screen.queryByText("Add it by hand")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Add to Cursor" }));
-  const link = new URL(String(launch.mock.calls[0][0]));
-  expect(link.protocol + "//" + link.host + link.pathname).toBe(
-    "cursor://anysphere.cursor-deeplink/mcp/install",
+  expect(launch.mock.calls.at(-1)![0]).toBe("https://chatgpt.com/plugins");
+  await choose("Other agent", "AI chat");
+  await user.click(screen.getByRole("button", { name: "Copy setup prompt" }));
+  expect(await navigator.clipboard.readText()).toContain(
+    location.origin + "/setup.md",
   );
-  expect(link.searchParams.get("name")).toBe("nimbase");
-  expect(JSON.parse(atob(link.searchParams.get("config")!))).toEqual({
-    url: address,
-  });
   launch.mockRestore();
-  await user.click(screen.getAllByRole("button", { name: "Close" }).at(-1)!);
-  expect(screen.queryByRole("dialog")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Connect an agent" }));
-  expect(screen.getByRole("dialog", { name: "Connect AI" })).toBeTruthy();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -373,6 +382,7 @@ test("retries a failed connection check and keeps Claude Code separate from Clau
   fetch.mockResolvedValueOnce(
     Response.json({ message: "Unavailable" }, { status: 503 }),
   );
+  await user.click(screen.getByRole("tab", { name: "AI chat" }));
   await user.click(screen.getByRole("button", { name: /^Claude Web/ }));
   await screen.findByText("Can't check right now.");
   connected.push({ name: "Claude Code", lastUsedAt: new Date().toISOString() });
@@ -517,30 +527,33 @@ test("signs out from the account menu", async () => {
     await screen.findByRole("heading", { name: "Sign in to Nimbase" }),
   ).toBeTruthy();
 });
-test("polls for an agent and the first created skill", async () => {
+test("polls for a connection and keeps first-task guidance separate from skill use", async () => {
   const connected: { name: string; lastUsedAt: string }[] = [];
-  const rows: (typeof detail)[] = [];
-  serve(session, rows, connected);
+  serve(session, [], connected);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     const user = await open("/welcome");
-    await screen.findByRole("button", { name: "Skip" });
+    await screen.findByRole("heading", { name: "Connect your agent" });
     connected.push({
       name: "Claude Code",
       lastUsedAt: new Date().toISOString(),
     });
     await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(screen.getByRole("status").textContent).toBe(
-      "Claude Code connected",
+    expect(screen.getByRole("status").textContent).toBe("Agent connected");
+    expect(
+      screen.getByRole("heading", { name: "Try Nimbase on a real task" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Skill loaded")).toBeNull();
+    await user.click(
+      screen.getByRole("radio", { name: "Use my instructions" }),
     );
-    await user.click(screen.getByRole("button", { name: "Continue" }));
-    await screen.findByText(
-      "Save my skills to Nimbase and let the whole workspace use them.",
+    await user.click(
+      screen.getByRole("button", { name: "Copy first-task prompt" }),
     );
-    rows.push(detail);
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(screen.getByText("draft")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await navigator.clipboard.readText()).toContain(
+      "show me the proposed skill before saving it privately",
+    );
+    await user.click(screen.getByRole("button", { name: "Invite your team" }));
     await screen.findByRole("heading", { name: "Invite your team" });
   } finally {
     cleanup();
@@ -553,7 +566,9 @@ test.each([false, true])(
     const emails = ["a@example.com", "b@example.com"];
     const fetch = serve(session, [], [], partial ? [emails[1]] : []);
     const user = await open("/welcome");
-    await user.click(await screen.findByRole("button", { name: "Skip" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Invite your team" }),
+    );
     await user.type(screen.getByLabelText("Emails"), emails.join(", "));
     await user.click(screen.getByRole("button", { name: "Send invites" }));
     expect(fetch).toHaveBeenCalledWith(
@@ -579,10 +594,10 @@ test("members skip agent setup directly to all skills", async () => {
   const user = await open("/welcome");
   await screen.findByRole("heading", { name: "Connect your agent" });
   expect(screen.queryByLabelText("Setup steps")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Skip" }));
+  await user.click(screen.getByRole("button", { name: "Explore Nimbase" }));
   await screen.findByRole("heading", { name: "Skills" });
 });
-test("workspace creation resumes agent sign-in", async () => {
+test("agent sign-in resumes before workspace creation", async () => {
   const replace = vi.fn();
   vi.stubGlobal("location", {
     ...location,
@@ -590,9 +605,8 @@ test("workspace creation resumes agent sign-in", async () => {
     replace,
   });
   serve({ ...session, workspace: null });
-  const user = await open("/login?client_id=sample");
-  await user.type(await screen.findByRole("textbox"), "Vale");
-  await user.click(screen.getByRole("button", { name: "Create" }));
+  await open("/login?client_id=sample");
+  expect(screen.queryByRole("textbox")).toBeNull();
   await waitFor(() =>
     expect(replace).toHaveBeenCalledWith(
       "/api/auth/oauth2/authorize?client_id=sample",

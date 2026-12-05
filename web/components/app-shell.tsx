@@ -21,7 +21,7 @@ import {
   MenuContent,
 } from "./ui/menu";
 import { SidebarFooter } from "./ui/sidebar";
-import { useCallback, useContext, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import {
   ChevronsUpDown,
@@ -102,10 +102,18 @@ export function AppShell() {
   const [feedback, setFeedback] = useState(false);
   const theme = useTheme();
   const account = useContext(Account)!;
-  const [open, setOpen] = useState(() => {
+  const [desktopOpen, setDesktopOpen] = useState(() => {
     const stored = localStorage.getItem("sidebar-collapsed");
-    return stored === null ? window.innerWidth >= 768 : stored !== "true";
+    return stored !== "true";
   });
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 768);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const open = narrow ? mobileOpen : desktopOpen;
+  useEffect(() => {
+    const resize = () => setNarrow(window.innerWidth < 768);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
 
   const [stackRevision, setStackRevision] = useState(0);
   const refreshStacks = useCallback(() => setStackRevision((v) => v + 1), []);
@@ -131,8 +139,11 @@ export function AppShell() {
       className="size-8"
       title={open ? "Collapse sidebar" : "Expand sidebar"}
       onClick={() => {
-        localStorage.setItem("sidebar-collapsed", String(open));
-        setOpen(!open);
+        if (narrow) setMobileOpen(!mobileOpen);
+        else {
+          localStorage.setItem("sidebar-collapsed", String(open));
+          setDesktopOpen(!open);
+        }
       }}
     >
       <PanelLeft />
@@ -160,10 +171,20 @@ export function AppShell() {
         </SidebarItem>
       ));
   return (
-    <div className="flex h-dvh">
+    <div className="relative flex h-dvh">
       <Sidebar
         collapsed={!open}
-        className="transition-[width] duration-200 motion-reduce:transition-none"
+        className={
+          "transition-[width] duration-200 motion-reduce:transition-none " +
+          (narrow && open ? "absolute inset-y-0 left-0 z-30 shadow-lg" : "")
+        }
+        onKeyDown={(event) => {
+          if (narrow && event.key === "Escape") setMobileOpen(false);
+        }}
+        onClick={(event) => {
+          if (narrow && (event.target as HTMLElement).closest("a"))
+            setMobileOpen(false);
+        }}
       >
         <SidebarHeader
           className={open ? undefined : "h-auto flex-col gap-1 p-0"}

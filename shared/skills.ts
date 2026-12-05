@@ -133,6 +133,16 @@ export const agentSave = createSkill.extend({
 export const agents = z.array(
   z.object({ name: z.string(), lastUsedAt: z.iso.datetime() }),
 );
+export const onboardingStatus = z.object({
+  connected: z.boolean(),
+  latestUse: z
+    .object({
+      name: z.string(),
+      agent: z.string(),
+      usedAt: z.iso.datetime(),
+    })
+    .nullable(),
+});
 export const consentDetails = z.object({ name: z.string(), host: z.string() });
 export const level = z.enum(["use", "edit"]);
 export const subject = z.enum(["user", "team", "workspace"]);

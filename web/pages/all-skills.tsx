@@ -346,7 +346,12 @@ export function AllSkills() {
                     </tbody>
                   </Table>
                 ) : (
-                  <p className="p-3">No skills yet.</p>
+                  <div className="grid justify-items-start gap-3 p-4">
+                    <p>No skills yet.</p>
+                    <Button asChild>
+                      <Link to="/welcome">Try a task with your agent</Link>
+                    </Button>
+                  </div>
                 )}
               </Card>
             </>

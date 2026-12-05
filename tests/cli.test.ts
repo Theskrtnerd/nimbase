@@ -414,7 +414,9 @@ test("runs connector commands from the live tool schemas", async () => {
       ),
     ).toBe(0);
     expect(await command("use-skill", "--name", "trail")).toBe(0);
-    expect(write).toHaveBeenCalledWith("Follow the trail.");
+    expect(write).toHaveBeenCalledWith(
+      "Nimbase skill: trail · v3\n\nFollow the trail.",
+    );
     expect(
       await command("restore-skill", "--name", "trail", "--version", "1"),
     ).toBe(0);

@@ -98,7 +98,7 @@ export const skillOperations = [
     effect: "read",
     title: "Use a skill",
     description:
-      "Load a skill's instructions and the paths of its other files. Pass file to read one of those files.",
+      "Load a skill's current name, version, instructions and the paths of its other files. Briefly name the skill and version when applying it. Pass file to read one of those files.",
     input: z.object({
       name: skillName.describe("The skill's name, as find_skills lists it."),
       file: z
@@ -127,14 +127,21 @@ export const skillOperations = [
       ]).catch(() => undefined);
       clearTimeout(timeout);
       if (!found) {
+        const instructions =
+          "Nimbase skill: " +
+          skill.name +
+          " · v" +
+          skill.version +
+          "\n\n" +
+          skill.instructions;
         const others = skill.files
           .map((f) => f.path)
           .filter((p) => p !== "SKILL.md");
         return others.length
-          ? skill.instructions.trimEnd() +
+          ? instructions.trimEnd() +
               "\n\nOther files, read with use_skill and file:\n" +
               others.map((p) => "- " + p).join("\n")
-          : skill.instructions;
+          : instructions;
       }
       return found.content;
     },
